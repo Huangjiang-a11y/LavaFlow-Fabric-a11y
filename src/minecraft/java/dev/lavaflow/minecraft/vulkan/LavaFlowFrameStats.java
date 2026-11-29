@@ -32,7 +32,9 @@ public final class LavaFlowFrameStats {
     /** 超过这个帧时间就单独出一条热行（最快 0.5 秒一条），不等五秒汇总。 */
     private static final double HOT_FRAME_MILLIS =
             Double.parseDouble(System.getProperty("lavaflow.slowFrameMs", "25"));
-    private static final long HOT_THROTTLE_MILLIS = 500;
+    private static long hotFrames;
+    private static double hotWorstMillis;
+    private static boolean hotFirstSeen;
     private static long lastFrameMillis;
 
     private static final long[] intervals = new long[WINDOW];
@@ -476,11 +478,19 @@ public final class LavaFlowFrameStats {
         if (now - lastReportNanos >= REPORT_INTERVAL_NANOS && count > 1) {
             report();
             lastReportNanos = now;
-        } else if (lastFrameMillis / 1_000_000.0 >= HOT_FRAME_MILLIS) {
-            // 慢帧不等五秒：单独一条，最快 0.5 秒一条。正常帧一条都不出。
-            LavaFlowLog.throttled("hot", "slow-frame", HOT_THROTTLE_MILLIS,
-                    "frame=" + lastFrameMillis / 1_000_000.0 + "ms 超过 "
-                            + String.format("%.1f", HOT_FRAME_MILLIS) + "ms 阈值");
+        }
+        // 慢帧不再每 0.5 秒单独刷一行：记进本窗口，由 report() 汇总成一条。启动与资源上传
+        // 那几个几千毫秒的帧很有用，但每隔半秒打一次"这一帧 28ms"只会把汇总埋掉。
+        double frameMillis = lastFrameMillis / 1_000_000.0;
+        if (frameMillis >= HOT_FRAME_MILLIS) {
+            hotFrames++;
+            if (frameMillis > hotWorstMillis) hotWorstMillis = frameMillis;
+            if (!hotFirstSeen) {
+                hotFirstSeen = true;
+                LavaFlowLog.info("hot", String.format(
+                        "首次慢帧 %.1fms（阈值 %.1fms），之后按五秒窗口汇总，不再逐帧刷",
+                        frameMillis, HOT_FRAME_MILLIS));
+            }
         }
     }
 
@@ -619,6 +629,13 @@ public final class LavaFlowFrameStats {
                 invalidationsPerFrame));
         if (!"-".equals(topViewLabels)) mem.append(" top_view=").append(topViewLabels);
         lines.add(mem.toString());
+        if (hotFrames > 0) {
+            lines.add(String.format("[lavaflow:hot] %d 帧超过 %.1fms，最慢 %.1fms（占本窗口 %.0f%%）",
+                    hotFrames, HOT_FRAME_MILLIS, hotWorstMillis,
+                    100.0 * hotFrames / Math.max(1, framesSince)));
+            hotFrames = 0;
+            hotWorstMillis = 0;
+        }
         LavaFlowLog.block(lines);
         if (timedPasses != timedPassesAtReport) passGpuFrameMillisAtReport = passGpuFrameMillis;
         passGpuMillisAtReport.clear();
