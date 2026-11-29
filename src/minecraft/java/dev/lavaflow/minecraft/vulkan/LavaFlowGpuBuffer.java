@@ -26,10 +26,11 @@ final class LavaFlowGpuBuffer extends GpuBuffer {
     private final LavaFlowVulkanContext context;
     private final long buffer;
     private final long memory;
-    private int mappingCount;
-    // Physical base of the mapping such that address of buffer position x = mappedPhysicalBase + x.
-    // Zero when the buffer is not mapped. Volatile so the render-thread draw path can read it without
-    // a lock: map() and unmap() are synchronized but drawIndexedIndirect runs on the same thread.
+    private int liveViews;
+    // Physical base of the buffer's single persistent mapping, such that the address of buffer position x
+    // is mappedPhysicalBase + x. Zero until the buffer is first mapped and only cleared by close(). Volatile
+    // so the render-thread draw path can read it without a lock: write()/map() are synchronized but
+    // drawIndexedIndirect runs on the same thread.
     volatile long mappedPhysicalBase;
     // 主机内存是否是这块 buffer 当前内容的权威来源。drawIndexedIndirect 的“直接读主机内存”
     // 捷径依赖它：只有最后一次写入来自 write()/map(write=true) 时才成立。任何 vkCmdCopyBuffer
@@ -174,20 +175,17 @@ final class LavaFlowGpuBuffer extends GpuBuffer {
         if (closed) throw new IllegalStateException("Buffer is closed");
         if ((usage() & USAGE_MAP_WRITE) == 0) throw new IllegalStateException("Buffer is not host writable");
         if (offset < 0 || offset + source.remaining() > size()) throw new IllegalArgumentException("Write exceeds buffer");
-        try (MemoryStack stack = stackPush()) {
-            PointerBuffer pointer = stack.mallocPointer(1);
-            check(vkMapMemory(context.device(), memory, offset, source.remaining(), 0, pointer), "vkMapMemory(write)");
+        // 写进常驻映射，不再每次 vkMapMemory/vkUnmapMemory 一进一出。
+        long base = ensureMapped();
             // memAddress 给的就是 buffer 在 position() 处的地址（原始基址要 memAddress0），再补一次
             // position 就把偏移算了两遍：position 非 0 时拷走的是越过预期位置的数据。长度用 remaining()，
             // 即 [position, limit)，地址这边同样只需要 memAddress 本身。
-            MemoryUtil.memCopy(MemoryUtil.memAddress(source), pointer.get(0), source.remaining());
+            MemoryUtil.memCopy(MemoryUtil.memAddress(source), base + offset, source.remaining());
             hostAuthoritative = true;
             // 不做手工 flush：映射型 buffer 的 memory type 被 findMemoryType 强制要求
             // HOST_COHERENT，一致内存上的 vkFlushMappedMemoryRanges 按规范是 no-op，而它的
             // 区间约束（size 为 nonCoherentAtomSize 的倍数，或 offset+size 恰好等于
             // VkDeviceMemory 的大小）在这种小块上传上很难同时满足，只会换来 validation 噪音。
-            vkUnmapMemory(context.device(), memory);
-        }
     }
 
     @Override public synchronized GpuBufferSlice.MappedView map(long offset, long length, boolean read, boolean write) {
@@ -197,38 +195,53 @@ final class LavaFlowGpuBuffer extends GpuBuffer {
         if (write && (usage() & USAGE_MAP_WRITE) == 0) throw new IllegalStateException("Buffer is not writable");
         if (offset < 0 || length < 0 || offset + length > size()) throw new IllegalArgumentException("Invalid mapped range");
         if (length > Integer.MAX_VALUE) throw new IllegalArgumentException("Mappings larger than 2 GiB are unsupported");
-        if (mappingCount != 0) throw new IllegalStateException("Concurrent mappings of one buffer are unsupported");
-        try (MemoryStack stack = stackPush()) {
-            PointerBuffer pointer = stack.mallocPointer(1);
-            check(vkMapMemory(context.device(), memory, offset, length, 0, pointer), "vkMapMemory");
-            mappingCount = 1;
-            if (write) hostAuthoritative = true;
-            mappedPhysicalBase = pointer.get(0) - offset;
-            ByteBuffer data = MemoryUtil.memByteBuffer(pointer.get(0), (int)length);
-            AtomicBoolean released = new AtomicBoolean();
-            int watchedUsage = usage();
-            return new GpuBufferSlice.MappedView(new GpuBufferSlice(this, offset, length), data, () -> {
-                // 诊断：主机写完这一段后再扫一遍，查非有限值与量级离谱的坐标。
-                if (write) LavaFlowDataWatch.onUpload("mapped write", watchedUsage, LavaFlowGpuBuffer.this, offset,
-                        data.duplicate().position(0).limit(data.capacity()));
-                if (released.compareAndSet(false, true)) unmap();
-            });
-        }
+        // 与 write() 共用同一个常驻映射：一块 VkDeviceMemory 同时只能有一个映射，所以这里不再自己
+        // vkMapMemory，只按 offset 取视图。视图可以同时开多个，各自 close 时只减计数。
+        long base = ensureMapped();
+        if (write) hostAuthoritative = true;
+        ByteBuffer data = MemoryUtil.memByteBuffer(base + offset, (int)length);
+        AtomicBoolean released = new AtomicBoolean();
+        int watchedUsage = usage();
+        liveViews++;
+        return new GpuBufferSlice.MappedView(new GpuBufferSlice(this, offset, length), data, () -> {
+            // 诊断：主机写完这一段后再扫一遍，查非有限值与量级离谱的坐标。
+            if (write) LavaFlowDataWatch.onUpload("mapped write", watchedUsage, LavaFlowGpuBuffer.this, offset,
+                    data.duplicate().position(0).limit(data.capacity()));
+            if (released.compareAndSet(false, true)) {
+                synchronized (LavaFlowGpuBuffer.this) { liveViews--; }
+            }
+        });
     }
 
-    private synchronized void unmap() {
-        if (mappingCount == 0) return;
-        mappedPhysicalBase = 0;
-        vkUnmapMemory(context.device(), memory);
-        mappingCount = 0;
+    /**
+     * Establishes the buffer's single persistent mapping and returns its base.
+     *
+     * <p>Vulkan allows one mapping per VkDeviceMemory, so write() and map() share this one rather than
+     * each mapping a range of its own. It covers the whole buffer, is created on first use, and is
+     * released by close().
+     */
+    private long ensureMapped() {
+        long base = mappedPhysicalBase;
+        if (base != 0) return base;
+        try (MemoryStack stack = stackPush()) {
+            PointerBuffer pointer = stack.mallocPointer(1);
+            check(vkMapMemory(context.device(), memory, 0, size(), 0, pointer), "vkMapMemory");
+            base = pointer.get(0);
+        }
+        mappedPhysicalBase = base;
+        return base;
     }
 
     @Override public synchronized boolean isClosed() { return closed; }
 
     @Override public synchronized void close() {
         if (closed) return;
-        if (mappingCount != 0) throw new IllegalStateException("Cannot close a mapped buffer");
+        if (liveViews != 0) throw new IllegalStateException("Cannot close a buffer with an open mapping");
         closed = true;
+        if (mappedPhysicalBase != 0) {
+            vkUnmapMemory(context.device(), memory);
+            mappedPhysicalBase = 0;
+        }
         if (LavaFlowDevice.DEBUG_BUFFERS) {
             LavaFlowDevice.recordDebug("buf close h=" + Long.toHexString(buffer) + " u=0x" + Integer.toHexString(usage())
                     + " sz=" + size() + " f=" + LavaFlowFrameStats.totalFrames());
