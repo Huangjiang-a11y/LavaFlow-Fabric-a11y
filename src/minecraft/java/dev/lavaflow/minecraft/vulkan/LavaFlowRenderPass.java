@@ -595,7 +595,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                     && (passLabel().startsWith("Animate") || passLabel().startsWith("Update light"))) {
                 int want = LavaFlowVk.sampledLayout();
                 for (LavaFlowGpuTextureView view : colorViews) {
-                    if (view != null && view.texture().effectiveLayout() != want) {
+                    if (view != null && !view.texture().isClosed() && view.texture().effectiveLayout() != want) {
                         encoder.transitionTo(view.texture(), want);
                     }
                 }
