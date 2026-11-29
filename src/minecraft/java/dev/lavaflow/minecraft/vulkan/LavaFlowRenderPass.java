@@ -433,7 +433,12 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         if (begun) return;
         begun = true;
         activeSubpass = 0;
-        pendingSubpassAdvances = 0;
+        // 这里绝不能清 pendingSubpassAdvances：它记的正是"通道开始之前，前端已经推进过的
+        // 子通道数"。清了就等于没记，begin 之后所有子通道都落后一格——真机证据：
+        //   blit_depth_bounds declaredSubpass=1 activeSubpass=0
+        //   oit_transmittance_... declaredSubpass=2 activeSubpass=1
+        // 表现就是水面/半透明变成一大块绿色乱数据（管线往 1 个颜色附件的子通道里写 2 个附件）。
+        // 归属清零放在 end() 里，那是真正"这一轮结束"的位置。
         if (LavaFlowFrameStats.tracingPasses()) LavaFlowFrameStats.notePass(passLabel());
         // 有推迟下来的深度清屏时，先判断这个通道能不能就地清：要求渲染区域覆盖整张深度图，
         // 否则被裁掉的部分会留下旧内容——那种情况退回"进通道前先转 TRANSFER_DST 清掉"。
@@ -534,6 +539,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     void end() {
         if (ended) return;
         ended = true;
+        pendingSubpassAdvances = 0;
         try {
             if (!begun) {
                 if (!hasClears) return;
