@@ -49,7 +49,11 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private boolean inPassBufferWritePending;
     /** 同一批连续转换合成一条屏障（-Dlavaflow.noTransitionBatch=true 退回逐条发）。 */
     private static final boolean TRANSITION_BATCH = !Boolean.getBoolean("lavaflow.noTransitionBatch");
+    /** 通道外转换的分组发送；-Dlavaflow.noTransitionOutBatch=true 退回逐条。 */
+    private static final boolean TRANSITION_OUT_BATCH = !Boolean.getBoolean("lavaflow.noTransitionOutBatch");
     private final java.util.List<PendingTransition> transitionBatch = new java.util.ArrayList<>(8);
+    // 通道外的转换攒在这里，flush 时按阶段对分组，一组一条 vkCmdPipelineBarrier。
+    private final java.util.List<PendingTransition> pendingTransitionsOut = new java.util.ArrayList<>(16);
     private boolean transitionBatching;
     /** 本帧是否已经为拷贝发过 WAR 屏障（见 LavaFlowSync.COPY_WAR_BARRIER）。 */
     private boolean warBarrierDoneThisFrame;
@@ -369,6 +373,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         if (destroyed) throw new IllegalStateException("LavaFlow command encoder is destroyed");
         if (renderPassOpen) submitRenderPass();
         endPassNow();
+        flushPendingBarriersOut();
         // 这一帧没有任何通道用到的深度清屏，按旧写法补上，保证清屏语义不丢。
         if (!pendingDepthClears.isEmpty()) {
             for (var entry : new java.util.ArrayList<>(pendingDepthClears.entrySet())) clearDepthImmediate(entry.getKey(), entry.getValue());
@@ -478,6 +483,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     void destroy() {
         if (destroyed) return;
         if (renderPassOpen) submitRenderPass();
+        flushPendingBarriersOut();
         destroyed = true;
         if (readbackScratch != NULL) {
             MemoryUtil.nmemAlignedFree(readbackScratch);
@@ -586,24 +592,61 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             texture.layout(targetLayout);
             return;
         }
-        LavaFlowFrameStats.barrierRecorded();
+        // 通道外：入队等 flush。同一张图重复时要先把队发掉，链式转换必须保持先后。
+        for (PendingTransition pending : pendingTransitionsOut) {
+            if (pending.texture == texture) { flushPendingBarriersOut(); break; }
+        }
+        pendingTransitionsOut.add(new PendingTransition(texture, sourceLayout, targetLayout));
+        texture.layout(targetLayout);
+    }
+
+    /** 把通道外攒下的转换一次发完：同 (源阶段, 目的阶段) 的合成一条 vkCmdPipelineBarrier。 */
+    void flushPendingBarriersOut() {
+        if (pendingTransitionsOut.isEmpty()) return;
+        java.util.LinkedHashMap<Long, java.util.List<PendingTransition>> groups = new java.util.LinkedHashMap<>();
+        for (PendingTransition pending : pendingTransitionsOut) {
+            int srcStage = sourceStageForLayout(pending.sourceLayout);
+            int dstStage = destinationStageForLayout(pending.targetLayout);
+            long key = ((long) srcStage << 32) | (dstStage & 0xffffffffL);
+            groups.computeIfAbsent(key, k -> new java.util.ArrayList<>(4)).add(pending);
+        }
+        pendingTransitionsOut.clear();
         try (MemoryStack stack = stackPush()) {
-            VkImageMemoryBarrier.Buffer barrier = VkImageMemoryBarrier.calloc(1, stack).sType$Default()
-                    .oldLayout(sourceLayout).newLayout(targetLayout)
-                    .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                    .image(texture.handle());
-            barrier.subresourceRange().aspectMask(LavaFlowVk.aspect(texture.getFormat())).baseMipLevel(0)
-                    .levelCount(texture.getMipLevels()).baseArrayLayer(0).layerCount(texture.getDepthOrLayers());
-            barrier.srcAccessMask(sourceAccessForLayout(sourceLayout));
-            barrier.dstAccessMask(destinationAccessForLayout(targetLayout));
-            vkCmdPipelineBarrier(commandBuffer, sourceStageForLayout(sourceLayout), destinationStageForLayout(targetLayout),
-                    0, null, null, barrier);
-            texture.layout(targetLayout);
+            for (java.util.Map.Entry<Long, java.util.List<PendingTransition>> group : groups.entrySet()) {
+                long key = group.getKey();
+                int srcStage = (int) (key >>> 32);
+                int dstStage = (int) (key & 0xffffffffL);
+                java.util.List<PendingTransition> list = group.getValue();
+                VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(list.size(), stack);
+                for (int i = 0; i < list.size(); i++) {
+                    PendingTransition pending = list.get(i);
+                    VkImageMemoryBarrier barrier = barriers.get(i).sType$Default()
+                            .oldLayout(pending.sourceLayout).newLayout(pending.targetLayout)
+                            .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                            .image(pending.texture.handle());
+                    barrier.subresourceRange().aspectMask(LavaFlowVk.aspect(pending.texture.getFormat())).baseMipLevel(0)
+                            .levelCount(pending.texture.getMipLevels()).baseArrayLayer(0).layerCount(pending.texture.getDepthOrLayers());
+                    barrier.srcAccessMask(sourceAccessForLayout(pending.sourceLayout));
+                    barrier.dstAccessMask(destinationAccessForLayout(pending.targetLayout));
+                }
+                if (TRANSITION_OUT_BATCH) {
+                    vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, null, null, barriers);
+                    LavaFlowFrameStats.barrierRecorded();
+                } else {
+                    for (int i = 0; i < list.size(); i++) {
+                        VkImageMemoryBarrier.Buffer one = VkImageMemoryBarrier.calloc(1, stack);
+                        one.get(0).set(barriers.get(i));
+                        vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, null, null, one);
+                        LavaFlowFrameStats.barrierRecorded();
+                    }
+                }
+            }
         }
     }
 
     @Override public void clearColorTexture(GpuTexture gpuTexture, Vector4fc color) {
         LavaFlowGpuTexture texture = texture(gpuTexture); transition(texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        flushPendingBarriersOut();
         try (MemoryStack stack = stackPush()) {
             VkClearColorValue clear = VkClearColorValue.calloc(stack).float32(stack.floats(color.x(), color.y(), color.z(), color.w()));
             VkImageSubresourceRange range = VkImageSubresourceRange.calloc(stack).aspectMask(VK_IMAGE_ASPECT_COLOR_BIT)
@@ -702,6 +745,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         if (SKIP_REPEAT_DEPTH_CLEAR && lastDepthCleared == texture.handle()) return;
         lastDepthCleared = texture.handle();
         transition(texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        flushPendingBarriersOut();
         try (MemoryStack stack = stackPush()) {
             VkClearDepthStencilValue clear = VkClearDepthStencilValue.calloc(stack).depth((float)value).stencil(0);
             VkImageSubresourceRange range = VkImageSubresourceRange.calloc(stack).aspectMask(LavaFlowVk.aspect(texture.getFormat()))
@@ -788,6 +832,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     @Override public void copyBufferToTexture(GpuBufferSlice source, int rowOffset, int imageOffset, int rowLength, int imageHeight, GpuTexture target, int x, int y, int width, int height, int mip, int layer) {
         flushBufferWriteBarrier();
         LavaFlowGpuTexture texture = texture(target); transition(texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        flushPendingBarriersOut();
         long offset = source.offset() + (long)(rowOffset + imageOffset * rowLength) * target.getFormat().blockSize();
         try (MemoryStack stack = stackPush()) {
             VkBufferImageCopy.Buffer copy = VkBufferImageCopy.calloc(1, stack).bufferOffset(offset)
@@ -806,6 +851,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     @Override public void copyTextureToBuffer(GpuTexture source, GpuBuffer target, long offset, Runnable callback, int mip, int x, int y, int width, int height) {
         flushBufferWriteBarrier();
         LavaFlowGpuTexture texture = texture(source); transition(texture, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        flushPendingBarriersOut();
         try (MemoryStack stack = stackPush()) {
             VkBufferImageCopy.Buffer copy = VkBufferImageCopy.calloc(1, stack).bufferOffset(offset);
             copy.imageSubresource().aspectMask(LavaFlowVk.aspect(source.getFormat())).mipLevel(mip).baseArrayLayer(0).layerCount(1);
@@ -820,6 +866,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         flushBufferWriteBarrier();
         LavaFlowGpuTexture src = texture(source), dst = texture(target);
         transition(src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); transition(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        flushPendingBarriersOut();
         try (MemoryStack stack = stackPush()) {
             VkImageCopy.Buffer copy = VkImageCopy.calloc(1, stack);
             copy.srcSubresource().aspectMask(LavaFlowVk.aspect(source.getFormat())).mipLevel(mip).baseArrayLayer(0).layerCount(1);

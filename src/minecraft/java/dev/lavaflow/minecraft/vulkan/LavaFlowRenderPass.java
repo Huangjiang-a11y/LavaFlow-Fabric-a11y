@@ -193,6 +193,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
     void ensureBegun() {
         if (begun) return;
         begun = true;
+        encoder.flushPendingBarriersOut();
         encoder.transitionBatchBegin();
         try {
             for (TextureBinding binding : textures.values()) {
@@ -454,6 +455,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         LavaFlowFrameStats.passSplit();
         if (context.dynamicRendering()) vkCmdEndRenderingKHR(encoder.commandBuffer());
         else vkCmdEndRenderPass(encoder.commandBuffer());
+        encoder.flushPendingBarriersOut();
         encoder.transitionBatchBegin();
         try {
             for (TextureBinding binding : textures.values()) {
