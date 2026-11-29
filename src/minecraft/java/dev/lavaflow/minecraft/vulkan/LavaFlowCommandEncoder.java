@@ -26,7 +26,7 @@ import static org.lwjgl.vulkan.VK10.*;
 
 final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private static final int SUBMIT_SLOTS = 3;
-    private static final System.Logger LOGGER = System.getLogger(LavaFlowCommandEncoder.class.getName());
+    private static final System.Logger LOGGER = System.getLogger("LavaFlow");
 
     private final LavaFlowVulkanContext context;
     private final LavaFlowDevice device;

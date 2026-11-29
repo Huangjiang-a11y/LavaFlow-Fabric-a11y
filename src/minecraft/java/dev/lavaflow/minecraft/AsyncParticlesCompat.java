@@ -26,7 +26,7 @@ import java.lang.reflect.Constructor;
  * pretending to have worked.
  */
 public final class AsyncParticlesCompat {
-    private static final System.Logger LOGGER = System.getLogger("LavaFlow/AsyncParticles");
+    private static final System.Logger LOGGER = System.getLogger("LavaFlow");
 
     private static final String VK_COMMANDS =
             "fun.qu_an.minecraft.asyncparticles.client.core.backend.VkCommands";

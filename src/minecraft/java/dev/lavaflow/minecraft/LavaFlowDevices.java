@@ -20,7 +20,7 @@ import dev.lavaflow.minecraft.vulkan.LavaFlowDevice;
  * it lives here once instead of being re-derived per mod.
  */
 public final class LavaFlowDevices {
-    private static final System.Logger LOGGER = System.getLogger(LavaFlowDevices.class.getName());
+    private static final System.Logger LOGGER = System.getLogger("LavaFlow");
 
     private LavaFlowDevices() {}
 

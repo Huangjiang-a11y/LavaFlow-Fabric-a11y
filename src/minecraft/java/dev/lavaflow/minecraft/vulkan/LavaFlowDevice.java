@@ -27,7 +27,7 @@ import static org.lwjgl.vulkan.VK11.VK_API_VERSION_1_1;
 
 /** Minecraft-facing device backed only by LavaFlow-owned Vulkan objects. */
 public final class LavaFlowDevice implements GpuDeviceBackend {
-    private static final System.Logger LOGGER = System.getLogger(LavaFlowDevice.class.getName());
+    private static final System.Logger LOGGER = System.getLogger("LavaFlow");
     private final LavaFlowVulkanContext context;
     private final DeviceInfo deviceInfo;
     private final LavaFlowCommandEncoder commandEncoder;

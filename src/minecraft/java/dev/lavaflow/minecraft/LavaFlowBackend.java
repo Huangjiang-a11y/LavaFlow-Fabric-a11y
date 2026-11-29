@@ -26,7 +26,7 @@ import java.util.Objects;
  * handle it got back from {@link #createWindow}.
  */
 public final class LavaFlowBackend implements GpuBackend {
-    private static final System.Logger LOGGER = System.getLogger(LavaFlowBackend.class.getName());
+    private static final System.Logger LOGGER = System.getLogger("LavaFlow");
 
     private boolean libraryLoaded;
     private BackendCreationException libraryLoadFailure;
