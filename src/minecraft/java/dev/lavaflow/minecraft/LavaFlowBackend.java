@@ -99,14 +99,16 @@ public final class LavaFlowBackend implements GpuBackend {
     public GpuDevice createDevice(GpuDebugOptions debugOptions) throws BackendCreationException {
         // Logged before anything can fail: the point of a build identity is to be in the log that
         // reports the failure, and the first line of device setup is the earliest LavaFlow can be.
-        LOGGER.log(System.Logger.Level.INFO, "LavaFlow build {0} ({1})",
-                LavaFlowVersion.version(), LavaFlowVersion.commit());
-        LOGGER.log(System.Logger.Level.INFO, "Creating LavaFlow-owned Vulkan 1.1 graphics device");
+        dev.lavaflow.minecraft.vulkan.LavaFlowLog.info("config",
+                "build " + LavaFlowVersion.version() + " (" + LavaFlowVersion.commit() + ")");
+        dev.lavaflow.minecraft.vulkan.LavaFlowLog.info("config",
+                "Creating LavaFlow-owned Vulkan 1.1 graphics device");
         try {
-            LOGGER.log(System.Logger.Level.INFO, "Using LavaFlow shaderc at {0}", LavaFlowShaderc.load());
+            dev.lavaflow.minecraft.vulkan.LavaFlowLog.info("config",
+                    "Using LavaFlow shaderc at " + LavaFlowShaderc.load());
             LavaFlowDevice device = new LavaFlowDevice();
-            LOGGER.log(System.Logger.Level.INFO, "Using LavaFlow Vulkan 1.1 backend on {0}",
-                    device.getDeviceInfo().name());
+            dev.lavaflow.minecraft.vulkan.LavaFlowLog.info("config",
+                    "Using LavaFlow Vulkan 1.1 backend on " + device.getDeviceInfo().name());
             // 26.3 splits the device in two: LavaFlowDevice is the backend, and callers only ever see
             // this frontend facade. Returning the backend directly would not type-check.
             return new FrontendGpuDevice(device);

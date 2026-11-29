@@ -31,7 +31,7 @@ import java.util.logging.StreamHandler;
  *       {@code -Dlavaflow.logPassRaw=true} 才放逐通道的原始行（默认只有聚合）。
  * </ul>
  */
-final class LavaFlowLog {
+public final class LavaFlowLog {
     /** 放行 {@link #debug}：开发时看细节用，正常启动不开。 */
     static final boolean VERBOSE = Boolean.getBoolean("lavaflow.logVerbose");
     /** 放行逐通道原始行（默认只在五秒汇总里给聚合结果）。 */
@@ -48,23 +48,23 @@ final class LavaFlowLog {
     private LavaFlowLog() {}
 
     /** 汇总类信息：只在每五秒的块里用。 */
-    static void info(String area, String message) {
+    public static void info(String area, String message) {
         LOGGER.log(System.Logger.Level.INFO, tag(area) + message);
     }
 
     /** 真出问题才用：布局不符、校验层报错、退路被触发。 */
-    static void warn(String area, String message) {
+    public static void warn(String area, String message) {
         LOGGER.log(System.Logger.Level.WARNING, tag(area) + message);
     }
 
     /** 细节诊断：{@code -Dlavaflow.logVerbose=true} 才出。 */
-    static void debug(String area, String message) {
+    public static void debug(String area, String message) {
         if (!VERBOSE) return;
         LOGGER.log(System.Logger.Level.INFO, tag(area) + message);
     }
 
     /** 一次启动只出一条（版本、能力、配置）。 */
-    static void once(String area, String message) {
+    public static void once(String area, String message) {
         if (SEEN.putIfAbsent(area + '\u0000' + message, Boolean.TRUE) != null) return;
         LOGGER.log(System.Logger.Level.INFO, tag(area) + message);
     }
@@ -74,7 +74,7 @@ final class LavaFlowLog {
      *
      * <p>热路径上的异常（帧时间超阈值、通道被拆）用它，既能第一时间看到，又不会一秒钟刷几百行。
      */
-    static void throttled(String area, String key, long minMillis, String message) {
+    public static void throttled(String area, String key, long minMillis, String message) {
         long now = System.nanoTime();
         long last = LAST_AT.getOrDefault(key, 0L);
         if (last != 0 && now - last < minMillis * 1_000_000L) return;
@@ -83,7 +83,7 @@ final class LavaFlowLog {
     }
 
     /** 一个汇总块：每行自带 [lavaflow:*] 标签，整体写成一条记录，省掉行行重复的日志前缀。 */
-    static void block(java.util.List<String> lines) {
+    public static void block(java.util.List<String> lines) {
         if (lines.isEmpty()) return;
         LOGGER.log(System.Logger.Level.INFO, String.join("\n", lines));
     }
@@ -92,7 +92,7 @@ final class LavaFlowLog {
      * 启动时一行说清哪些开关开着。以前是各模块自己打一行 {@code ... policy: ...}，散在不同位置，
      * 还都不说自己默认值是什么。现在只列非默认的，全默认就明说"全默认"。
      */
-    static void configSummary() {
+    public static void configSummary() {
         String[][] flags = {
             {"frameStats", "lavaflow.frameStats", "帧统计(5秒汇总)"},
             {"passGpuTiming", "lavaflow.passGpuTiming", "通道GPU计时"},
