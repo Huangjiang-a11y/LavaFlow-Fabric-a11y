@@ -918,11 +918,23 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
         if (cached != null) return cached;
         try (MemoryStack stack = stackPush()) {
             int n = formats.length;
+            // 多子通道通道里，附件自始至终只用一种布局：GENERAL。
+            //
+            // 原因：同一张附件在一个子通道里当颜色写入、在下一个子通道里当输入附件读取
+            // （OIT 全是这种结构）。如果写 COLOR_ATTACHMENT_OPTIMAL / 读 SHADER_READ_ONLY_OPTIMAL，
+            // 每个子通道边界都要做一次整张图的布局转换 —— 瓦片式 GPU 上就是把 tile 全量存回
+            // 再读回。OIT 有 5 个子通道、四张 1080p 浮点附件，实测 OIT 一条通道 32~36ms，
+            // 而 Solid 只有 2.4ms。
+            // GENERAL 同时合法用于颜色写入和 subpassLoad，整条通道零转换。客户端自带的 Vulkan
+            // 后端也是这么做的（RenderPassCache 里 finalLayout 一律 GENERAL）。
+            // 单子通道通道没有这个问题，保持 COLOR_ATTACHMENT_OPTIMAL，免得丢掉压缩。
+            int colorLayout = subpasses.size() > 1 ? VK_IMAGE_LAYOUT_GENERAL
+                    : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             VkAttachmentDescription.Buffer attachments = VkAttachmentDescription.calloc(n, stack);
             for (int i = 0; i < n; i++) {
                 boolean isDepth = i == depthLayoutIndex;
                 int layout = isDepth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
-                        : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                        : colorLayout;
                 attachments.get(i).format(formats[i]).samples(VK_SAMPLE_COUNT_1_BIT)
                         .loadOp(isDepth ? depthLoadOp : loadOps[i])
                         .storeOp((isDepth ? depthStore : storeFlags[i])
@@ -941,7 +953,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     int idx = sp.colorAttachments().getByte(i);
                     colorRefs.get(i).attachment(idx == com.mojang.renderpearl.api.pipeline.RenderPassLayout.ATTACHMENT_UNUSED
                                     ? VK_ATTACHMENT_UNUSED : idx)
-                            .layout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                            .layout(colorLayout);
                 }
                 VkSubpassDescription desc = descs.get(s);
                 desc.pipelineBindPoint(VK_PIPELINE_BIND_POINT_GRAPHICS)

@@ -56,7 +56,7 @@ final class LavaFlowVk {
      * 输入附件的 reference 布局（只能是 SHADER_READ_ONLY_OPTIMAL 或 GENERAL），于是描述符
      * 与渲染通道那侧（一直写 SHADER_READ_ONLY_OPTIMAL）互相矛盾。现在两侧共用这一个值。
      */
-    static int attachmentLayout() { return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; }
+    static int attachmentLayout() { return VK_IMAGE_LAYOUT_GENERAL; }
 
 
     private static final int[] FORMATS = {

@@ -480,12 +480,26 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                 encoder.transitionTo(sampled, layout);
             }
         }
-        for (int i = 0; i < colorViews.length; i++) {
-            LavaFlowGpuTextureView view = colorViews[i];
-            if (view != null) {
-                // For dynamic rendering, skip swap chain (slot 0) - the render pass handles its layout
-                if (!(context.dynamicRendering() && i == 0)) {
-                    encoder.transitionTo(view.texture(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        if (layoutViews != null) {
+            // 多子通道通道：所有非深度附件都转进 GENERAL，和 legacyRenderPassLayout 里写的
+            // initialLayout 对齐。这些附件的下标分散在各个子通道里（colorViews 只覆盖当前
+            // 子通道的颜色槽），所以必须按 layoutViews 全量转，否则没被转到的那几张会以
+            // 未知布局进通道。
+            for (int i = 0; i < layoutViews.length; i++) {
+                if (i == depthLayoutIndex) continue;
+                LavaFlowGpuTexture texture = viewOfLayoutIndex(i);
+                if (texture != null && texture.layout() != VK_IMAGE_LAYOUT_GENERAL) {
+                    encoder.transitionTo(texture, VK_IMAGE_LAYOUT_GENERAL);
+                }
+            }
+        } else {
+            for (int i = 0; i < colorViews.length; i++) {
+                LavaFlowGpuTextureView view = colorViews[i];
+                if (view != null) {
+                    // For dynamic rendering, skip swap chain (slot 0) - the render pass handles its layout
+                    if (!(context.dynamicRendering() && i == 0)) {
+                        encoder.transitionTo(view.texture(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                    }
                 }
             }
         }
@@ -1102,6 +1116,14 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     // colorAttachments() 是每个颜色槽对应的附件下标（ByteList，槽位顺序即绘制顺序），
     // depthStencilAttachment() 是深度槽的附件下标，ATTACHMENT_UNUSED 表示该槽空着。
     // 附件本身是 RenderPassDescriptor.Attachment(textureView, load, store, clearValue)。
+    /** layout 附件下标 → 对应纹理（layoutViews 的下标就是 descriptor.attachments() 的下标）。 */
+    private LavaFlowGpuTexture viewOfLayoutIndex(int index) {
+        java.util.List<RenderPassDescriptor.Attachment> all = descriptor.attachments();
+        if (index < 0 || index >= all.size()) return null;
+        LavaFlowGpuTextureView view = view(all.get(index).textureView());
+        return view == null ? null : view.texture();
+    }
+
     private RenderPassLayout.Subpass subpass0() { return descriptor.layout().subpass(0); }
 
     private RenderPassDescriptor.Attachment attachmentAt(int index) {
