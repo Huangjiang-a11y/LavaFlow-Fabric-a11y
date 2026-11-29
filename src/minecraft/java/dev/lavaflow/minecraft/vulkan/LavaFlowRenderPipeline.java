@@ -573,6 +573,9 @@ final class LavaFlowRenderPipeline implements BackendRenderPipeline {
     }
 
     List<Entry> entries() { return entries; }
+
+    /** 管线在 create info 里声明的子通道下标（多子通道 layout 用它区分变体）。 */
+    int declaredSubpass() { return info.subpass().index(); }
     int descriptorType(int index) { return descriptorTypes[index]; }
     int[] sampledIndices() { return sampledIndices; }
     long descriptorSetLayout() { return descriptorSetLayout; }

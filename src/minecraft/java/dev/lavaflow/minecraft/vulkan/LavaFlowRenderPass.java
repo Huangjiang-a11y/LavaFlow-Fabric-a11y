@@ -169,6 +169,9 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     // 通道的颜色附件数与管线声明的数量不一致这件事只说一次：真出问题时驱动可能把进程带走，
     // 每个 draw 一行也没机会落盘。
     private boolean colorTargetMismatchReported;
+    /** 管线绑定诊断：每条管线名只打一次。 */
+    private static final java.util.Set<String> BIND_REPORTED =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
     // 诊断用：当前绑在 slot 0 的顶点缓冲、以及当前的索引缓冲的"对象本身"——哨兵要拿它们的大小
     // 和主机映射来核对这一笔绘制到底在读什么。句柄记录里没有这些。
     private LavaFlowGpuBuffer watchedVertexBuffer;
@@ -180,6 +183,8 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     private boolean ended;
     /** 当前子通道下标：nextSubpass() 推进，begin 时归零。 */
     private int activeSubpass;
+    /** 通道 begin 之前收到的子通道推进请求数，begin 后补发。 */
+    private int pendingSubpassAdvances;
 
     // Fixed-function state buffered until the pass begins; recorded directly afterwards.
     private int scissorX;
@@ -428,6 +433,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         if (begun) return;
         begun = true;
         activeSubpass = 0;
+        pendingSubpassAdvances = 0;
         if (LavaFlowFrameStats.tracingPasses()) LavaFlowFrameStats.notePass(passLabel());
         // 有推迟下来的深度清屏时，先判断这个通道能不能就地清：要求渲染区域覆盖整张深度图，
         // 否则被裁掉的部分会留下旧内容——那种情况退回"进通道前先转 TRANSFER_DST 清掉"。
@@ -491,9 +497,13 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             applyViewport(stack);
             setScissor(stack, scissorX, scissorY, scissorWidth, scissorHeight);
         }
+        for (; pendingSubpassAdvances > 0; pendingSubpassAdvances--) {
+            vkCmdNextSubpass(encoder.commandBuffer(), VK_SUBPASS_CONTENTS_INLINE);
+            activeSubpass++;
+        }
         if (pendingDepthClearInline) {
             recordPendingDepthClear();
-            // 只清这一下：后面 splitForSampledTransitions 重开通道时不能再清一次。
+            // 补发之后深度附件仍属于每个子通道，就地清在这里做没有问题。
             pendingDepthClearInline = false;
         }
         if (pipeline != null) recordPipelineBind();
@@ -1054,6 +1064,22 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         // 报这么多。数量能对上就不必多说；对不上时驱动可能读越界（Mali 上是空指针），这一行是
         // 崩溃前唯一能落盘的证词，所以只说一次、直接 WARNING。
         int passColorTargets = activeColorTargetCount();
+        // OIT 管线一条一条打一次：声明的子通道/颜色数 vs 实际绑定时所在的子通道/颜色数。
+        // "水变绿"这类错位只会表现在画面上，这一行是唯一能把"管线以为自己在几号子通道"
+        // 和"我们真正在几号子通道"摆在一起看的地方。
+        if (BIND_REPORTED.add(pipeline.name())) {
+            StringBuilder sb = new StringBuilder("[bind] ").append(pipeline.name())
+                    .append(" declaredSubpass=").append(pipeline.declaredSubpass())
+                    .append(" activeSubpass=").append(activeSubpass)
+                    .append(" declaredColors=").append(pipeline.colorTargetCount())
+                    .append(" activeColors=").append(passColorTargets)
+                    .append(" uniforms=[");
+            for (LavaFlowRenderPipeline.Entry entry : pipeline.entries()) {
+                sb.append(entry.name()).append(':').append(entry.type()).append(' ');
+            }
+            sb.append(']');
+            LavaFlowLog.info("bind", sb.toString());
+        }
         if (passColorTargets != pipeline.colorTargetCount() && !colorTargetMismatchReported) {
             colorTargetMismatchReported = true;
             System.getLogger("LavaFlow").log(System.Logger.Level.WARNING,
@@ -1118,7 +1144,17 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      * 单子通道 layout 上没有子通道可推进，直接返回。
      */
     @Override public void nextSubpass() {
-        if (descriptor.layout().subpasses().size() <= 1 || !begun || ended) return;
+        if (descriptor.layout().subpasses().size() <= 1 || ended) return;
+        // 前端会在"本子通道一笔都没画"时也推进子通道（空场景下 Depth Bounds 就是这种情况）。
+        // 那时我们的通道还没 begin，vkCmdNextSubpass 发不出去；以前直接 return、不记账，于是
+        // 我们的子通道计数从此比前端少一位：后面所有绑定都落在错的子通道上（日志里那条
+        // "colour attachments 1 != pipeline oit_transmittance... declares 2" 就是它），
+        // 用的也是给别的子通道建的管线变体。
+        // 现在先记账，begin 之后立刻补发。
+        if (!begun) {
+            pendingSubpassAdvances++;
+            return;
+        }
         vkCmdNextSubpass(encoder.commandBuffer(), VK_SUBPASS_CONTENTS_INLINE);
         activeSubpass++;
     }
