@@ -46,6 +46,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private boolean inPassBufferWritePending;
     /** 同一批连续转换合成一条屏障（-Dlavaflow.noTransitionBatch=true 退回逐条发）。 */
     private static final boolean TRANSITION_BATCH = !Boolean.getBoolean("lavaflow.noTransitionBatch");
+    /** 通道外转换的分组发送；-Dlavaflow.noTransitionOutBatch=true 退回逐条。 */
+    private static final boolean TRANSITION_OUT_BATCH = !Boolean.getBoolean("lavaflow.noTransitionOutBatch");
     private final java.util.List<PendingTransition> transitionBatch = new java.util.ArrayList<>(8);
     // 通道外的转换攒在这里，flush 时按阶段对分组，一组一条 vkCmdPipelineBarrier。
     private final java.util.List<PendingTransition> pendingTransitionsOut = new java.util.ArrayList<>(16);
@@ -576,8 +578,17 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                     barrier.srcAccessMask(sourceAccessForLayout(pending.sourceLayout));
                     barrier.dstAccessMask(destinationAccessForLayout(pending.targetLayout));
                 }
-                vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, null, null, barriers);
-                LavaFlowFrameStats.barrierRecorded();
+                if (TRANSITION_OUT_BATCH) {
+                    vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, null, null, barriers);
+                    LavaFlowFrameStats.barrierRecorded();
+                } else {
+                    for (int i = 0; i < list.size(); i++) {
+                        VkImageMemoryBarrier.Buffer one = VkImageMemoryBarrier.calloc(1, stack);
+                        one.get(0).set(barriers.get(i));
+                        vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, null, null, one);
+                        LavaFlowFrameStats.barrierRecorded();
+                    }
+                }
             }
         }
     }
