@@ -22,7 +22,7 @@ import java.lang.reflect.Field;
  * 本来要拦的那个崩溃——静默的失败穿着成功的外衣。
  */
 public final class LavaFlowDevices {
-    private static final System.Logger LOGGER = System.getLogger(LavaFlowDevices.class.getName());
+    private static final System.Logger LOGGER = System.getLogger("LavaFlow");
 
     /** 一次进程只吵一次：Vitrail 每个 tick 都会问，而字段名不会中途变回来。 */
     private static boolean warned;

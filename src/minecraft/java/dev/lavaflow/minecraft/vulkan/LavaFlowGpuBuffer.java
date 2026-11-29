@@ -22,7 +22,7 @@ import static org.lwjgl.vulkan.VK10.*;
 /** A directly mappable LavaFlow buffer with explicit Vulkan memory ownership. */
 final class LavaFlowGpuBuffer extends GpuBuffer {
     private final LavaFlowDevice device;
-    private static final System.Logger LOGGER = System.getLogger(LavaFlowGpuBuffer.class.getName());
+    private static final System.Logger LOGGER = System.getLogger("LavaFlow");
     private final LavaFlowVulkanContext context;
     private final long buffer;
     private final long memory;

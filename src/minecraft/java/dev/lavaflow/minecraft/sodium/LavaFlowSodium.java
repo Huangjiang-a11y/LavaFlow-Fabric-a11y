@@ -22,7 +22,7 @@ import net.caffeinemc.mods.sodium.client.gpu.device.context.DrawContext;
  * LavaFlow render pass.
  */
 public final class LavaFlowSodium {
-    private static final System.Logger LOGGER = System.getLogger(LavaFlowSodium.class.getName());
+    private static final System.Logger LOGGER = System.getLogger("LavaFlow");
     private static volatile boolean installed;
 
     private LavaFlowSodium() {}

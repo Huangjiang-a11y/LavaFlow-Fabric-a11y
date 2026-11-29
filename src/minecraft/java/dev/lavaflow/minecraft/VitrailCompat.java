@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 变动。
  */
 public final class VitrailCompat {
-    private static final System.Logger LOGGER = System.getLogger("LavaFlow/Vitrail");
+    private static final System.Logger LOGGER = System.getLogger("LavaFlow");
 
     /** Vitrail 每个 tick、好几个界面都会问；这句话值得听一次，不值得听一万次。 */
     private static final AtomicBoolean REPORTED = new AtomicBoolean();

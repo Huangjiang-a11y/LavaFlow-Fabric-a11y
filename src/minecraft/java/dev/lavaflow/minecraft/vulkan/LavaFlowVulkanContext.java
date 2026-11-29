@@ -38,7 +38,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
      */
     private static final String VK_LAYER_KHRONOS_VALIDATION = "VK_LAYER_KHRONOS_validation";
 
-    private static final System.Logger LOGGER = System.getLogger(LavaFlowVulkanContext.class.getName());
+    private static final System.Logger LOGGER = System.getLogger("LavaFlow");
 
     private final long window;
     private VkInstance instance;

@@ -19,7 +19,7 @@ public final class LavaFlowSodiumMixinPlugin implements IMixinConfigPlugin {
     @Override
     public void onLoad(String mixinPackage) {
         sodiumPresent = MixinPluginUtil.isClassPresent(SODIUM_MARKER);
-        System.Logger logger = System.getLogger(LavaFlowSodiumMixinPlugin.class.getName());
+        System.Logger logger = System.getLogger("LavaFlow");
         logger.log(sodiumPresent ? System.Logger.Level.INFO : System.Logger.Level.DEBUG,
                 sodiumPresent
                         ? "Sodium detected; applying LavaFlow Sodium compatibility mixins"

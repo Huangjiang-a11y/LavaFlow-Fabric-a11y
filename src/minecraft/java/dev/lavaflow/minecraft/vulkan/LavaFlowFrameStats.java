@@ -15,7 +15,7 @@ import java.util.Map;
  */
 public final class LavaFlowFrameStats {
     private static final boolean ENABLED = Boolean.getBoolean("lavaflow.frameStats");
-    private static final System.Logger LOGGER = System.getLogger(LavaFlowFrameStats.class.getName());
+    private static final System.Logger LOGGER = System.getLogger("LavaFlow");
     private static final int WINDOW = 600;
     // A short rolling window for the F3 line, kept whether or not the periodic report is enabled: the overlay
     // asks for the GPU time every frame it is shown, and a readout that only exists when a JVM flag was passed
