@@ -36,7 +36,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     /** 同附件、同区域、只读不写的连续通道可以合并；26.2 的天空就是四小段连着画。 */
     private static final boolean PASS_MERGE = !Boolean.getBoolean("lavaflow.noPassMerge");
     private static final java.util.Set<String> MERGEABLE = java.util.Set.of(
-            "Sky_disc", "Sky_sun", "Sky_moon", "Clouds");
+            "Sky_disc", "Sky_sun", "Sky_moon");
 
     private boolean renderPassOpen;
     /** 有缓冲被拷贝写过、但还没发屏障。 */
