@@ -964,32 +964,26 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                             .layout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL));
                 }
             }
-            // 每个子通道两条自依赖：一条带 BY_REGION（配缓冲写可见性屏障），一条不带
-            // （配图像布局转换屏障）。理由见 legacyRenderPass 里那段注释。
-            int depCount = 1 + subpasses.size() * 2 + Math.max(0, subpasses.size() - 1);
+            // 依赖只按"真实的生产者 → 消费者"来建，这是瓦片式 GPU 上的关键：
+            //
+            // 以前这里给每个子通道加两条自依赖（src==dst），其中一条不带 BY_REGION。不带
+            // by-region 的自依赖会让驱动在该子通道边界把整个 tile buffer 全量存回内存再读回，
+            // 5 个子通道就是 5 次全量往返。26.4 的 OIT 附件是 1080p 的 RGBA32F/RGBA16F 共四张，
+            // 每次往返几十 MB —— 真机上 OIT 一条通道 32~36ms，而 Solid 只有 2.4ms。
+            //
+            // 自依赖在这里本来也不需要：OIT 跨子通道的读全部通过输入附件发生，那些由下面的
+            // 相邻子通道依赖覆盖；同一子通道内的缓冲写可见性由绘制入口处的显式屏障负责。
+            int depCount = 1 + Math.max(0, subpasses.size() - 1);
             VkSubpassDependency.Buffer deps = VkSubpassDependency.calloc(depCount, stack);
             int di = 0;
             deps.get(di++).srcSubpass(VK_SUBPASS_EXTERNAL).dstSubpass(0)
                     .srcStageMask(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT)
                     .dstStageMask(VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT)
                     .srcAccessMask(0).dstAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
-            for (int s = 0; s < subpasses.size(); s++) {
-                deps.get(di++).srcSubpass(s).dstSubpass(s)
-                        .srcStageMask(VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT)
-                        .dstStageMask(VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT)
-                        .dependencyFlags(VK_DEPENDENCY_BY_REGION_BIT)
-                        .srcAccessMask(VK_ACCESS_MEMORY_WRITE_BIT)
-                        .dstAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
-                deps.get(di++).srcSubpass(s).dstSubpass(s)
-                        .srcStageMask(VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT)
-                        .dstStageMask(VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT)
-                        .dependencyFlags(0)
-                        .srcAccessMask(VK_ACCESS_MEMORY_WRITE_BIT)
-                        .dstAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
-            }
             // 相邻子通道之间只需要"颜色/深度写入 -> 输入附件读取与颜色/深度再写"。
             // 这里给到 COLOR_ATTACHMENT_OUTPUT + EARLY/LATE_FRAGMENT_TESTS，片段阶段负责输入附件读取；
             // 比 ALL_GRAPHICS 窄，在瓦片式 GPU 上少一次整条图形管线的等待。
+            // BY_REGION 必须有：同屏不同区域的同步互不相干，缺了它就退化成整屏往返。
             for (int s = 1; s < subpasses.size(); s++) {
                 deps.get(di++).srcSubpass(s - 1).dstSubpass(s)
                         .srcStageMask(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
@@ -1005,8 +999,10 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                                 | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
                                 | VK_ACCESS_INPUT_ATTACHMENT_READ_BIT
                                 | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
-                                | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+                                | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)
+                        .dependencyFlags(VK_DEPENDENCY_BY_REGION_BIT);
             }
+
             VkRenderPassCreateInfo info = VkRenderPassCreateInfo.calloc(stack).sType$Default()
                     .pAttachments(attachments).pSubpasses(descs).pDependencies(deps);
             LongBuffer out = stack.mallocLong(1);
