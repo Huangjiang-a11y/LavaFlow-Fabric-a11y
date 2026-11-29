@@ -928,13 +928,33 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             // GENERAL 同时合法用于颜色写入和 subpassLoad，整条通道零转换。客户端自带的 Vulkan
             // 后端也是这么做的（RenderPassCache 里 finalLayout 一律 GENERAL）。
             // 单子通道通道没有这个问题，保持 COLOR_ATTACHMENT_OPTIMAL，免得丢掉压缩。
-            int colorLayout = subpasses.size() > 1 ? VK_IMAGE_LAYOUT_GENERAL
-                    : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            // 只有"跨子通道既当颜色写又当输入读"的附件才需要 GENERAL；只在某一个子通道里当
+            // 颜色写、从不被 subpassLoad 的附件照旧用 COLOR_ATTACHMENT_OPTIMAL，保住压缩。
+            // OIT 里主颜色附件就是后者（只在 Composite 子通道写一次），跟着进 GENERAL 会白白
+            // 多一次 Main/Color GENERAL->COLOR 的整图转换。
+            boolean[] general = new boolean[n];
+            for (int s = 0; s < subpasses.size(); s++) {
+                com.mojang.renderpearl.api.pipeline.RenderPassLayout.Subpass sp = subpasses.get(s);
+                for (int i = 0; i < sp.inputAttachments().size(); i++) {
+                    int idx = sp.inputAttachments().getByte(i);
+                    if (idx >= 0 && idx < n) general[idx] = true;
+                }
+            }
+            int[] colorUses = new int[n];
+            for (int s = 0; s < subpasses.size(); s++) {
+                com.mojang.renderpearl.api.pipeline.RenderPassLayout.Subpass sp = subpasses.get(s);
+                for (int i = 0; i < sp.colorAttachments().size(); i++) {
+                    int idx = sp.colorAttachments().getByte(i);
+                    if (idx >= 0 && idx < n) colorUses[idx]++;
+                }
+            }
+            for (int i = 0; i < n; i++) if (colorUses[i] > 1) general[i] = true;
+            int colorLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             VkAttachmentDescription.Buffer attachments = VkAttachmentDescription.calloc(n, stack);
             for (int i = 0; i < n; i++) {
                 boolean isDepth = i == depthLayoutIndex;
                 int layout = isDepth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
-                        : colorLayout;
+                        : (general[i] ? VK_IMAGE_LAYOUT_GENERAL : colorLayout);
                 attachments.get(i).format(formats[i]).samples(VK_SAMPLE_COUNT_1_BIT)
                         .loadOp(isDepth ? depthLoadOp : loadOps[i])
                         .storeOp((isDepth ? depthStore : storeFlags[i])
@@ -953,7 +973,8 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     int idx = sp.colorAttachments().getByte(i);
                     colorRefs.get(i).attachment(idx == com.mojang.renderpearl.api.pipeline.RenderPassLayout.ATTACHMENT_UNUSED
                                     ? VK_ATTACHMENT_UNUSED : idx)
-                            .layout(colorLayout);
+                            .layout(idx >= 0 && idx < n && general[idx]
+                                    ? VK_IMAGE_LAYOUT_GENERAL : colorLayout);
                 }
                 VkSubpassDescription desc = descs.get(s);
                 desc.pipelineBindPoint(VK_PIPELINE_BIND_POINT_GRAPHICS)

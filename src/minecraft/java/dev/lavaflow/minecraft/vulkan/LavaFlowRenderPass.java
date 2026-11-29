@@ -488,8 +488,12 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             for (int i = 0; i < layoutViews.length; i++) {
                 if (i == depthLayoutIndex) continue;
                 LavaFlowGpuTexture texture = viewOfLayoutIndex(i);
-                if (texture != null && texture.layout() != VK_IMAGE_LAYOUT_GENERAL) {
-                    encoder.transitionTo(texture, VK_IMAGE_LAYOUT_GENERAL);
+                // 与 legacyRenderPassLayout 的判据一致：只有跨子通道被当输入读（或当颜色写超过
+                // 一次）的附件才进 GENERAL，其余保持 COLOR_ATTACHMENT_OPTIMAL。
+                int want = layoutUsesGeneral(i)
+                        ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                if (texture != null && texture.layout() != want) {
+                    encoder.transitionTo(texture, want);
                 }
             }
         } else {
@@ -1116,6 +1120,23 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     // colorAttachments() 是每个颜色槽对应的附件下标（ByteList，槽位顺序即绘制顺序），
     // depthStencilAttachment() 是深度槽的附件下标，ATTACHMENT_UNUSED 表示该槽空着。
     // 附件本身是 RenderPassDescriptor.Attachment(textureView, load, store, clearValue)。
+    /** 该 layout 附件是否需要跨子通道的 GENERAL 布局（判据与 legacyRenderPassLayout 相同）。 */
+    private boolean layoutUsesGeneral(int index) {
+        int colorUses = 0;
+        java.util.List<com.mojang.renderpearl.api.pipeline.RenderPassLayout.Subpass> subs =
+                descriptor.layout().subpasses();
+        for (int s = 0; s < subs.size(); s++) {
+            var sp = subs.get(s);
+            for (int i = 0; i < sp.inputAttachments().size(); i++) {
+                if (sp.inputAttachments().getByte(i) == index) return true;
+            }
+            for (int i = 0; i < sp.colorAttachments().size(); i++) {
+                if (sp.colorAttachments().getByte(i) == index) colorUses++;
+            }
+        }
+        return colorUses > 1;
+    }
+
     /** layout 附件下标 → 对应纹理（layoutViews 的下标就是 descriptor.attachments() 的下标）。 */
     private LavaFlowGpuTexture viewOfLayoutIndex(int index) {
         java.util.List<RenderPassDescriptor.Attachment> all = descriptor.attachments();
