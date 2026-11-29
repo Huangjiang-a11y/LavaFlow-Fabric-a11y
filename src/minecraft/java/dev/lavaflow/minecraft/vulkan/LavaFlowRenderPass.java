@@ -372,6 +372,42 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                     .append(loadOpName(attachment == null ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : loadOp(attachment, false)))
                     .append(attachment != null && attachment.store() ? "/store" : "/drop");
         }
+        // 多子通道通道把附件表整个打出来一次：哪个下标是什么纹理、什么格式、怎么载入——
+        // 帧缓冲顺序、颜色/输入附件的索引与清屏值只要有一处对不上，画面就是"水变绿"这种
+        // 错位而不是报错，不打出这张表根本没法核对。
+        if (layoutFormats != null) {
+            java.util.List<RenderPassDescriptor.Attachment> all = descriptor.attachments();
+            for (int i = 0; i < all.size(); i++) {
+                RenderPassDescriptor.Attachment attachment = all.get(i);
+                LavaFlowGpuTextureView view = view(attachment.textureView());
+                sb.append(" a").append(i).append('=')
+                        .append(view.texture().label()).append('/').append(layoutFormats[i])
+                        .append('/').append(loadOpName(layoutLoadOps[i]))
+                        .append(layoutStoreFlags[i] ? "/store" : "/drop");
+            }
+            sb.append(" subpasses=").append(descriptor.layout().subpasses().size());
+            for (int s = 0; s < descriptor.layout().subpasses().size(); s++) {
+                com.mojang.renderpearl.api.pipeline.RenderPassLayout.Subpass sp =
+                        descriptor.layout().subpass(s);
+                sb.append(" s").append(s).append(":c=[");
+                for (int i = 0; i < sp.colorAttachments().size(); i++) {
+                    if (i > 0) sb.append(',');
+                    sb.append(sp.colorAttachments().getByte(i));
+                }
+                sb.append("] i=[");
+                for (int i = 0; i < sp.inputAttachments().size(); i++) {
+                    if (i > 0) sb.append(',');
+                    sb.append(sp.inputAttachments().getByte(i));
+                }
+                sb.append("] d=").append(sp.depthStencilAttachment());
+            }
+            sb.append(" fb=[");
+            for (int i = 0; i < layoutViews.length; i++) {
+                if (i > 0) sb.append(',');
+                sb.append(Long.toHexString(layoutViews[i]));
+            }
+            sb.append(']');
+        }
         sb.append(" extent=").append(outputWidth).append('x').append(outputHeight);
         System.getLogger("LavaFlow").log(System.Logger.Level.INFO, sb.toString());
     }
