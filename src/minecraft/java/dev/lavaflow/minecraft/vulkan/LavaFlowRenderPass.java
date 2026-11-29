@@ -62,6 +62,8 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
     private final int outputWidth;
     private final int outputHeight;
     private final long renderPass;
+    // 最近一次真正开起来的 legacy 帧缓冲；合并时后续通道要拿它比对。
+    private long legacyFramebuffer;
     private final LavaFlowGpuTextureView[] colorViews;
     private final LavaFlowGpuTextureView depthView;
     private final boolean hasClears;
@@ -263,14 +265,19 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
             }
         }
         seqDraws = 0;
-        if (context.dynamicRendering()) vkCmdEndRenderingKHR(encoder.commandBuffer());
-        else vkCmdEndRenderPass(encoder.commandBuffer());
+        RenderPass.RenderArea endArea = descriptor.renderArea;
+        boolean deferred = encoder.closePassForMerge(context.dynamicRendering(), renderPass, legacyFramebuffer,
+                endArea.x(), endArea.y(), endArea.width(), endArea.height(), passLabel());
+        if (!deferred) {
+            if (context.dynamicRendering()) vkCmdEndRenderingKHR(encoder.commandBuffer());
+            else vkCmdEndRenderPass(encoder.commandBuffer());
+        }
         encoder.endTimedPass(timedPass);
         timedPass = -1;
         // 写入型通道（光照/贴图动画）把一张图写完就结束，附件停在 COLOR_ATTACHMENT；下一份
         // 地形/实体通道采样同一张图时布局对不上，只能中途拆通道。此时通道已逻辑关闭，直接
         // 把写过的附件落回 SAMPLED，下一份通道进来时布局已经是对的。
-        if (SAMPLED_HANDOFF && !encoder.renderPassOpen() && colorViews != null
+        if (SAMPLED_HANDOFF && !deferred && !encoder.renderPassOpen() && colorViews != null
                 && (passLabel().startsWith("Animate") || passLabel().startsWith("Update light"))) {
             int want = LavaFlowVk.sampledLayout();
             for (LavaFlowGpuTextureView view : colorViews) {
@@ -359,6 +366,13 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         long beginRenderPass = resume ? resumeRenderPass() : renderPass;
         long framebuffer = context.legacyFramebuffer(beginRenderPass, views, outputWidth, outputHeight);
         RenderPass.RenderArea area = descriptor.renderArea;
+        if (!resume) {
+            legacyFramebuffer = framebuffer;
+            if (encoder.resumeIntoPass(false, beginRenderPass, framebuffer,
+                    area.x(), area.y(), area.width(), area.height(), passLabel())) {
+                return;
+            }
+        }
         VkRenderPassBeginInfo begin = VkRenderPassBeginInfo.calloc(stack).sType$Default()
                 .renderPass(beginRenderPass).framebuffer(framebuffer).pClearValues(clearValues);
         begin.renderArea().offset().set(area.x(), area.y());

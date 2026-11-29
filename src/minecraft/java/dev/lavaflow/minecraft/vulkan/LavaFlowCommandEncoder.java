@@ -33,6 +33,11 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private SubmitSlot slot;
     private LavaFlowTransientMemory transientMemory;
     private VkCommandBuffer commandBuffer;
+    /** 同附件、同区域、只读不写的连续通道可以合并；26.2 的天空就是四小段连着画。 */
+    private static final boolean PASS_MERGE = !Boolean.getBoolean("lavaflow.noPassMerge");
+    private static final java.util.Set<String> MERGEABLE = java.util.Set.of(
+            "Sky_disc", "Sky_sun", "Sky_moon", "Clouds");
+
     private boolean renderPassOpen;
     /** 有缓冲被拷贝写过、但还没发屏障。 */
     private boolean bufferWriteBarrierPending;
@@ -53,6 +58,13 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
     private long waitSemaphore;
     private long signalSemaphore;
+    // 挂起未结束的通道（合并用）。这几项只在 closePassForMerge/resumeIntoPass/endPassNow 之间转手。
+    private boolean pendingPassEnd;
+    private boolean pendingPassDynamic;
+    private long pendingRenderPass;
+    private long pendingFramebuffer;
+    private int pendingX, pendingY, pendingW, pendingH;
+    private String pendingLabel;
     private LavaFlowRenderPass activeRenderPass;
     private long recordingSerial = 1;
     private long completedSerial;
@@ -356,6 +368,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     @Override public void submit() {
         if (destroyed) throw new IllegalStateException("LavaFlow command encoder is destroyed");
         if (renderPassOpen) submitRenderPass();
+        endPassNow();
         // 这一帧没有任何通道用到的深度清屏，按旧写法补上，保证清屏语义不丢。
         if (!pendingDepthClears.isEmpty()) {
             for (var entry : new java.util.ArrayList<>(pendingDepthClears.entrySet())) clearDepthImmediate(entry.getKey(), entry.getValue());
@@ -512,6 +525,49 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             LavaFlowRenderPass pass = activeRenderPass;
             activeRenderPass = null;
             pass.end();
+        }
+    }
+
+    /**
+     * 通道结束时问一句：能不能先不结束、留给下一份同附件通道接着画。
+     *
+     * <p>只有白名单里的标签、legacy 路径才挂起。挂起的通道由 submit / endPassNow 收掉。
+     */
+    boolean closePassForMerge(boolean dynamic, long renderPass, long framebuffer,
+                              int x, int y, int width, int height, String label) {
+        if (!PASS_MERGE || dynamic || !MERGEABLE.contains(label)) { endPassNow(); return false; }
+        pendingPassEnd = true;
+        pendingPassDynamic = dynamic;
+        pendingRenderPass = renderPass;
+        pendingFramebuffer = framebuffer;
+        pendingX = x; pendingY = y; pendingW = width; pendingH = height;
+        pendingLabel = label;
+        return true;
+    }
+
+    /** 下一份通道开始前问一句：能直接接着上一个通道画吗（不结束、不重开）。 */
+    boolean resumeIntoPass(boolean dynamic, long renderPass, long framebuffer,
+                           int x, int y, int width, int height, String label) {
+        if (!pendingPassEnd) return false;
+        boolean same = dynamic == pendingPassDynamic && renderPass == pendingRenderPass
+                && framebuffer == pendingFramebuffer && x == pendingX && y == pendingY
+                && width == pendingW && height == pendingH
+                && MERGEABLE.contains(label)
+                && !label.equals(pendingLabel);
+        pendingPassEnd = false;
+        if (same) return true;
+        endPassNow();
+        return false;
+    }
+
+    /** 真正结束挂起的那份通道；提交之前必须先调。 */
+    void endPassNow() {
+        if (!pendingPassEnd) return;
+        pendingPassEnd = false;
+        if (pendingPassDynamic) {
+            org.lwjgl.vulkan.KHRDynamicRendering.vkCmdEndRenderingKHR(commandBuffer);
+        } else {
+            vkCmdEndRenderPass(commandBuffer);
         }
     }
 
