@@ -1,7 +1,16 @@
 package dev.lavaflow.minecraft.vulkan;
 
+import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.logging.StreamHandler;
 
 /**
  * 日志的唯一出口。
@@ -29,6 +38,10 @@ final class LavaFlowLog {
     static final boolean PASS_RAW = Boolean.getBoolean("lavaflow.logPassRaw");
 
     private static final System.Logger LOGGER = System.getLogger("LavaFlow");
+
+    static {
+        installLineFormatter();
+    }
     private static final Map<String, Long> LAST_AT = new HashMap<>();
     private static final Map<String, Boolean> SEEN = new HashMap<>();
 
@@ -103,6 +116,36 @@ final class LavaFlowLog {
         }
         if (on == 0) line.append("全部默认（诊断关闭，只打五秒汇总与警告）");
         LOGGER.log(System.Logger.Level.INFO, line.toString());
+    }
+
+    /**
+     * 把 LavaFlow 这只 logger 的输出从 JUL 默认的两行格式改成单行：
+     * {@code [13:04:51] [lavaflow:bind] ...}。
+     *
+     * <p>默认的 SimpleFormatter 每条都占两行，第一行是完整时间加类名再加方法名——对于
+     * {@code LavaFlowRenderPass.reportPassShape} 这种名字，前缀比消息本身还长，一份两分钟的
+     * 日志里近一半字节是重复的前缀。这里只给 {@code LavaFlow} 这一只 logger 装 handler 并
+     * 摘掉父 handler，其它 MC/Fabric 日志的格式不受影响；若别人已经接管了这只 logger（已有
+     * handler），就尊重它、不重复安装。
+     */
+    private static void installLineFormatter() {
+        Logger jul = Logger.getLogger("LavaFlow");
+        if (jul.getHandlers().length > 0) return;
+        Handler handler = new StreamHandler(System.out, new LineFormatter());
+        handler.setLevel(Level.ALL);
+        jul.addHandler(handler);
+        jul.setLevel(Level.ALL);
+        jul.setUseParentHandlers(false);
+    }
+
+    /** 单行输出；消息本身已带 {@code [lavaflow:area]} 标签，块消息的多行保持原样。 */
+    private static final class LineFormatter extends java.util.logging.Formatter {
+        private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss");
+
+        @Override public String format(LogRecord record) {
+            LocalTime time = LocalTime.ofInstant(Instant.ofEpochMilli(record.getMillis()), ZoneId.systemDefault());
+            return "[" + TIME.format(time) + "] " + formatMessage(record) + System.lineSeparator();
+        }
     }
 
     private static String tag(String area) { return "[lavaflow:" + area + "] "; }
