@@ -24,7 +24,7 @@ import static org.lwjgl.vulkan.VK11.VK_ERROR_OUT_OF_POOL_MEMORY;
 
 final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private static final int SUBMIT_SLOTS = 3;
-    private static final System.Logger LOGGER = System.getLogger(LavaFlowCommandEncoder.class.getName());
+    private static final System.Logger LOGGER = System.getLogger("LavaFlow");
 
     private final LavaFlowVulkanContext context;
     private final LavaFlowDevice device;
@@ -516,6 +516,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     }
 
     void markRenderPassClosed() { renderPassOpen = false; }
+
+    boolean renderPassOpen() { return renderPassOpen; }
 
     void transition(LavaFlowGpuTexture texture, int targetLayout) {
         int sourceLayout = texture.layout();

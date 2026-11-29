@@ -106,6 +106,9 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
     private int pendingVertexMask;
     // The slot-local index of this pass's start timestamp, or -1 when per-pass timing is off.
     private int timedPass = -1;
+
+    /** 写入型通道收尾把 Lightmap/atlas 落回 SAMPLED；-Dlavaflow.noSampledHandoff=true 可关。 */
+    private static final boolean SAMPLED_HANDOFF = !Boolean.getBoolean("lavaflow.noSampledHandoff");
     private long pendingIndexBuffer;
     private int pendingIndexType = -1;
 
@@ -264,6 +267,18 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         else vkCmdEndRenderPass(encoder.commandBuffer());
         encoder.endTimedPass(timedPass);
         timedPass = -1;
+        // 写入型通道（光照/贴图动画）把一张图写完就结束，附件停在 COLOR_ATTACHMENT；下一份
+        // 地形/实体通道采样同一张图时布局对不上，只能中途拆通道。此时通道已逻辑关闭，直接
+        // 把写过的附件落回 SAMPLED，下一份通道进来时布局已经是对的。
+        if (SAMPLED_HANDOFF && !encoder.renderPassOpen() && colorViews != null
+                && (passLabel().startsWith("Animate") || passLabel().startsWith("Update light"))) {
+            int want = LavaFlowVk.sampledLayout();
+            for (LavaFlowGpuTextureView view : colorViews) {
+                if (view != null && view.texture().layout() != want) {
+                    encoder.transition(view.texture(), want);
+                }
+            }
+        }
     }
 
     /** The frontend's name for this pass, used as the key of the per-pass GPU breakdown. */
