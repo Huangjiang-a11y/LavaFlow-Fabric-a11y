@@ -63,6 +63,11 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     private int outputWidth;
     private int outputHeight;
     private long renderPass;
+    /**
+     * 写入型通道收尾把 atlas/Lightmap 落回 SAMPLED。默认开；真机若出现贴图闪烁或布局错乱，
+     * 用 {@code -Dlavaflow.noSampledHandoff=true} 关掉，行为退回"等下次采样再拆通道"。
+     */
+    private static final boolean SAMPLED_HANDOFF = !Boolean.getBoolean("lavaflow.noSampledHandoff");
     LavaFlowGpuTextureView[] colorViews;
     private LavaFlowGpuTextureView depthView;
     private boolean hasClears;
@@ -582,6 +587,19 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             }
             encoder.endTimedPass(timedPass);
             timedPass = -1;
+            // 贴图动画通道把整张 atlas 写成 TRANSFER_DST 后就结束了；紧接着的地形、实体、GUI
+            // 通道要采样同一张图，布局对不上就只能把通道拆开——Mali 上这一拆是一整屏 tile 的
+            // 存回加 LOAD。通道此时已经逻辑关闭（submitRenderPass 先把 renderPassOpen 置假再进来），
+            // 这里把写过的附件直接落回 SAMPLED，下一份通道进来时布局已经是对的。
+            if (SAMPLED_HANDOFF && !deferred && !encoder.renderPassOpen() && colorViews != null
+                    && (passLabel().startsWith("Animate") || passLabel().startsWith("Update light"))) {
+                int want = LavaFlowVk.sampledLayout();
+                for (LavaFlowGpuTextureView view : colorViews) {
+                    if (view != null && view.texture().effectiveLayout() != want) {
+                        encoder.transitionTo(view.texture(), want);
+                    }
+                }
+            }
         } finally {
             // 无论是正常结束还是“什么都没录”的空通道，对象都回池子；
             // 放在 finally 里是因为上面那条 return 也是正常出口。
