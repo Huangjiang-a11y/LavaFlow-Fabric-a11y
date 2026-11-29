@@ -251,6 +251,7 @@ final class LavaFlowGpuSurface implements GpuSurfaceBackend {
             vkCmdPipelineBarrier(encoder.commandBuffer(), VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                     VK_PIPELINE_STAGE_TRANSFER_BIT, 0, null, null, toTransfer);
 
+            encoder.flushPendingBarriersOut();
             VkImageBlit.Buffer blit = VkImageBlit.calloc(1, stack);
             int blitWidth = Math.min(width, sourceView.getWidth(0));
             int blitHeight = Math.min(height, sourceView.getHeight(0));

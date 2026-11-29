@@ -192,6 +192,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         begun = true;
         // 这些转换位置相同（都在同一个 vkCmdBeginRenderPass 之前）且互不依赖，交一批发：
         // 每条各发一次全图转换就是多次 tile 冲刷，合起来只发几条按阶段对分组的屏障。
+        encoder.flushPendingBarriersOut();
         encoder.transitionBatchBegin();
         try {
             for (LavaFlowGpuTexture sampled : sampledTextures()) {
