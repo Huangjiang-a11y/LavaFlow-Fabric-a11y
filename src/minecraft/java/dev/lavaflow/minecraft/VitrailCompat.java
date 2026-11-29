@@ -45,7 +45,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * mod's internals and can change without notice.
  */
 public final class VitrailCompat {
-    private static final System.Logger LOGGER = System.getLogger("LavaFlow/Vitrail");
+    private static final System.Logger LOGGER = System.getLogger("LavaFlow");
 
     /** Vitrail asks its question every tick and from several screens; the line is worth hearing once. */
     private static final AtomicBoolean REPORTED = new AtomicBoolean();

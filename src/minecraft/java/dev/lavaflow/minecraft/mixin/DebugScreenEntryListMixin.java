@@ -37,7 +37,7 @@ import java.util.Map;
 @Mixin(DebugScreenEntryList.class)
 abstract class DebugScreenEntryListMixin {
     private static final System.Logger LOGGER =
-            System.getLogger(DebugScreenEntryListMixin.class.getName());
+            System.getLogger("LavaFlow");
 
     @Shadow @Final private Map<Identifier, DebugScreenEntryStatus> allStatuses;
 

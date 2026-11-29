@@ -20,7 +20,7 @@ import net.caffeinemc.mods.sodium.client.gpu.device.backend.DrawBackend;
  * and reserve a push-constant range; both mechanisms are gone in 26.3 and have been removed here.
  */
 public final class LavaFlowSodium {
-    private static final System.Logger LOGGER = System.getLogger(LavaFlowSodium.class.getName());
+    private static final System.Logger LOGGER = System.getLogger("LavaFlow");
 
     private LavaFlowSodium() {}
 
