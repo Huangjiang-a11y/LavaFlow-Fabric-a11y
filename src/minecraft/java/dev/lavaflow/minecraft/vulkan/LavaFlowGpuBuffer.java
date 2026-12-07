@@ -199,9 +199,8 @@ final class LavaFlowGpuBuffer implements GpuBuffer {
         long base = mappedPhysicalBase;
         if (base == 0 || !hostVisible()) return false;
         if (offset < 0 || offset + source.remaining() > size) return false;
-        MemoryUtil.memCopy(MemoryUtil.memAddress(source), base + offset, length);
+        MemoryUtil.memCopy(MemoryUtil.memAddress(source), base + offset, source.remaining());
         hostAuthoritative = true;
-        LavaFlowFrameStats.uploadRecorded(length, System.nanoTime() - started);
         return true;
     }
 
@@ -229,8 +228,9 @@ final class LavaFlowGpuBuffer implements GpuBuffer {
         // memAddress 给的就是 buffer 在 position() 处的地址（原始基址要 memAddress0），补第二次
         // position 就把偏移算了两遍：position 非 0 时拷走的是越过预期位置的数据。长度用的是
         // remaining()，即 [position, limit)，地址这边同样只需要 memAddress 本身。
-        MemoryUtil.memCopy(MemoryUtil.memAddress(source), base + offset, source.remaining());
+        MemoryUtil.memCopy(MemoryUtil.memAddress(source), base + offset, length);
         hostAuthoritative = true;
+        LavaFlowFrameStats.uploadRecorded(length, System.nanoTime() - started);
     }
 
     @Override public synchronized GpuBufferSlice.MappedView map(long offset, long length, boolean read, boolean write) {
