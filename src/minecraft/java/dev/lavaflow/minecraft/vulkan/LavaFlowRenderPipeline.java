@@ -537,7 +537,7 @@ final class LavaFlowRenderPipeline implements BackendRenderPipeline {
                     "vkCreateGraphicsPipelines for " + info.name()
                             + " (renderPass=" + renderPass + ", depthVkFormat=" + depthVkFormat
                             + ", colorTargets=" + targets.size() + ", shaders=" + shaderModules.length + ")");
-            LavaFlowFrameStats.pipelineCreated(System.nanoTime() - pipelineStarted);
+            LavaFlowFrameStats.pipelineCreated(info.name(), System.nanoTime() - pipelineStarted);
             return out.get(0);
         }
     }

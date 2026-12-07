@@ -240,9 +240,22 @@ public final class LavaFlowFrameStats {
      * <p>进世界头几秒单帧能到 3.5 秒，那时 {@code gpu} 只有 31ms —— 说明等的不是显卡。要分清"这是
      * Minecraft 自己在建区块"还是"我们的上传路径把主线程拖住了"，只能把这段单独量出来。
      */
-    public static void pipelineCreated(long nanos) {
+    private static final System.Logger PIPE_LOG = System.getLogger("LavaFlow");
+    private static final long SLOW_PIPELINE_NANOS = 50_000_000L; // 50ms
+
+    /**
+     * 记一条管线创建的耗时。
+     *
+     * <p>超过 50ms 的单条会立刻打一行（带名字）：进世界那几秒的卡顿如果真是着色器编译，这一行就是
+     * 直接证据——聚合统计在启动期会被基线吞掉，逐条打白名单式的慢项反而可靠。
+     */
+    public static void pipelineCreated(String name, long nanos) {
         pipelinesCreated++;
         pipelineNanos += nanos;
+        if (nanos >= SLOW_PIPELINE_NANOS) {
+            PIPE_LOG.log(System.Logger.Level.INFO,
+                    String.format("[pipe] %s 编译耗时 %.0fms", name, nanos / 1e6));
+        }
     }
 
     public static void uploadRecorded(long bytes, long nanos) {
