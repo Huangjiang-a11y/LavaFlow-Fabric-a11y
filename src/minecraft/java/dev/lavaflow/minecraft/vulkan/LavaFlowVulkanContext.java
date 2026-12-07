@@ -1113,7 +1113,8 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             try (MemoryStack stack = stackPush()) {
                 VkPipelineCacheCreateInfo info = VkPipelineCacheCreateInfo.calloc(stack).sType$Default();
                 if (initial != null) info.initialData(initial);
-                PointerBuffer out = stack.mallocPointer(1);
+                // VkPipelineCache 是 64 位句柄，LWJGL 这里要 LongBuffer。
+                LongBuffer out = stack.mallocLong(1);
                 if (vkCreatePipelineCache(device, info, null, out) == VK_SUCCESS) pipelineCache = out.get(0);
             }
             if (initial != null) MemoryUtil.memFree(initial);
