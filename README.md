@@ -539,6 +539,26 @@ Sodium 为可选依赖，装上可启用 LavaFlow 上的 Vulkan 地形渲染路�
 
 不只是"把守卫拿掉"。Vitrail 的引擎要的是原生后端的对象，而不是设备门面：申请设备特性靠包住 `VulkanBackend.createDevice(...)`，取命令缓冲靠 `VulkanCommandEncoder`，写描述符靠手写 `VkWriteDescriptorSet`（`PackCompute.pushDescriptors`），读纹理靠 `VulkanGpuTextureView`。这些都在 LavaFlow 只实现 `GpuDeviceBackend` 的边界之外，与 AsyncParticles 的 GPU 粒子一样是结构性的，不是版本或扩展能力问题。要让包真在这里绘制，等于把这套内部对象重新提供出来——那是另一个项目，不是一条兼容守卫。
 
+### 通道合并（Main 与手持物品）：不可行
+
+**结论：不可行，而且不是参数或判据的问题。** 2026-12-07 在 Mali-G76 上实测三次，全部失败，失败原因是规范级的。
+
+**想省的是什么**：手持物品通道每帧 1.0～1.1ms，里面几乎没有绘制（一笔），成本全在 1080p 颜色的 load + store（8.3MB 读 + 8.3MB 写）和深度的重新载入。合进前一份 Main 通道，这份搬运就整个消失。
+
+**为什么合不了**：合并要求两份通道之间不存在任何"只能录在渲染通道之外"的命令。而这段间隔里每帧必然路过其中至少一条：
+
+| 命令 | 为什么在这段里 | 规范限制 |
+| --- | --- | --- |
+| `vkCmdCopyBuffer` | 手持物品的顶点/间接参数本帧拷进目标缓冲 | `VUID-vkCmdCopyBuffer-renderpass` |
+| `vkCmdBlitImage` | 画面合到交换链 | `VUID-vkCmdBlitImage-renderpass` |
+| `vkCmdResetQueryPool` | MC 自己的分段计时 | 重置查询池只许在通道外 |
+
+三份日志的证据完全一致：`[copy]` 走 CPU 直写 0 次（说明不是拷贝的问题，因为那条路径根本没命中）、`合成一个通道` 0 次、每次都是 `(no pending)->Item in hand`——上游 Main 的结束确实被推迟了，但撑不到手持物品。
+
+**强行推迟的代价**：把上面这些命令录进还开着的通道。真机不开验证层，驱动不报错，表现为**整帧花屏加 `p99` 从 15ms 跳到 427ms**。所以这条路不能靠"再加一条保护"补救——堵掉一类只会露出下一类。
+
+**存档**：整条实验在 `archive/merge-main-hand-attempt`（`c51e438`），未进任何主线。主线的通道合并机制（`closePassForMerge` / `resumeIntoPass`）保留但白名单为空，等于关闭。
+
 ## 状态
 
 LavaFlow 是实验性软件。渲染正确性与性能已在有限的桌面与 ARM64 设备上测试，但 Vulkan 驱动差异可能暴露设备特定问题。测试新构建时请保留一个已知可用的 JAR。
