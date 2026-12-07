@@ -199,8 +199,9 @@ final class LavaFlowGpuBuffer implements GpuBuffer {
         long base = mappedPhysicalBase;
         if (base == 0 || !hostVisible()) return false;
         if (offset < 0 || offset + source.remaining() > size) return false;
-        MemoryUtil.memCopy(MemoryUtil.memAddress(source), base + offset, source.remaining());
+        MemoryUtil.memCopy(MemoryUtil.memAddress(source), base + offset, length);
         hostAuthoritative = true;
+        LavaFlowFrameStats.uploadRecorded(length, System.nanoTime() - started);
         return true;
     }
 
@@ -222,6 +223,8 @@ final class LavaFlowGpuBuffer implements GpuBuffer {
         // 通常把 allocation 补齐到更大，于是这条 flush 会被 validation 报
         // VUID-VkMappedMemoryRange-size-01390。Minecraft 自带的 Vulkan 后端
         // （VMA + vmaMapMemory/vmaUnmapMemory）同样从不 flush，只靠一致内存。
+        long started = System.nanoTime();
+        int length = source.remaining();
         long base = ensureMapped();
         // memAddress 给的就是 buffer 在 position() 处的地址（原始基址要 memAddress0），补第二次
         // position 就把偏移算了两遍：position 非 0 时拷走的是越过预期位置的数据。长度用的是
