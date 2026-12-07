@@ -1098,12 +1098,15 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     long pipelineCache() { return pipelineCache; }
 
     /**
-     * 默认关：2026-12-07 在 Mali-G76 上实测，载入缓存后进世界那段卡顿分毫未减，[pipe] 一条也没打
-     * ——说明这台机器的着色器编译不在 vkCreateGraphicsPipelines 里。留着开关是为了别的设备：
-     * 某些驱动把编译推迟到首次绘制，缓存里的产物对那种驱动有用。{@code -Dlavaflow.pipelineCache=true}。
+     * 默认开着（{@code -Dlavaflow.pipelineCache=false} 关掉）。
+     *
+     * <p>2026-12-07 在 Mali-G76 上实测：载入缓存后进世界那段卡顿分毫未减，[pipe] 一条也没打，
+     * 说明这台机器的着色器编译不在 vkCreateGraphicsPipelines 里。所以它对本机**没有可测收益**，
+     * 但代价也只有一个 160KB 的文件——而某些驱动把编译推迟到首次绘制，对那种驱动这份产物是有用的，
+     * 于是留着默认开。真要排查问题时可以一键关掉。
      */
     private void createPipelineCache() {
-        if (!Boolean.getBoolean("lavaflow.pipelineCache")) return;
+        if ("false".equalsIgnoreCase(System.getProperty("lavaflow.pipelineCache", "true"))) return;
         try {
             java.nio.file.Path file = java.nio.file.Path.of(
                     System.getProperty("lavaflow.pipelineCacheFile", "lavaflow-pipeline-cache.bin"));
