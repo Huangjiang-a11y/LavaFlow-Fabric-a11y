@@ -290,6 +290,7 @@ final class LavaFlowRenderPipeline implements BackendRenderPipeline {
             VkShaderModuleCreateInfo create = VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(code);
             LongBuffer out = stack.mallocLong(1);
             check(vkCreateShaderModule(device.context().device(), create, null, out), "vkCreateShaderModule");
+            LavaFlowFrameStats.pipelineCreated(System.nanoTime() - pipelineStarted);
             return out.get(0);
         }
     }
@@ -531,7 +532,9 @@ final class LavaFlowRenderPipeline implements BackendRenderPipeline {
                 create.renderPass(renderPass).subpass(renderPass == 0 ? info.subpass().index() : subpass);
             }
             LongBuffer out = stack.mallocLong(1);
-            check(vkCreateGraphicsPipelines(device.context().device(), 0, create, null, out),
+            long pipelineStarted = System.nanoTime();
+            check(vkCreateGraphicsPipelines(device.context().device(), device.context().pipelineCache(),
+                            create, null, out),
                     "vkCreateGraphicsPipelines for " + info.name()
                             + " (renderPass=" + renderPass + ", depthVkFormat=" + depthVkFormat
                             + ", colorTargets=" + targets.size() + ", shaders=" + shaderModules.length + ")");

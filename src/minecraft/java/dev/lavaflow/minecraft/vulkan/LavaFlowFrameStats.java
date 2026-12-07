@@ -90,6 +90,12 @@ public final class LavaFlowFrameStats {
     private static long indirectNative;
     private static long indirectExpanded;
     /** 上传侧记账：调用次数、字节数、主机侧耗时（进入世界那一阵的卡顿要先分清是不是这里）。 */
+    /** 管线创建记账：次数与主机耗时。进世界那几帧的秒级卡顿多半在这里。 */
+    private static long pipelinesCreated;
+    private static long pipelineNanos;
+    private static long pipelinesCreatedAtReport;
+    private static long pipelineNanosAtReport;
+
     private static long uploadCalls;
     private static long uploadBytes;
     private static long uploadNanos;
@@ -234,6 +240,11 @@ public final class LavaFlowFrameStats {
      * <p>进世界头几秒单帧能到 3.5 秒，那时 {@code gpu} 只有 31ms —— 说明等的不是显卡。要分清"这是
      * Minecraft 自己在建区块"还是"我们的上传路径把主线程拖住了"，只能把这段单独量出来。
      */
+    public static void pipelineCreated(long nanos) {
+        pipelinesCreated++;
+        pipelineNanos += nanos;
+    }
+
     public static void uploadRecorded(long bytes, long nanos) {
         uploadCalls++;
         uploadBytes += bytes;
@@ -626,6 +637,8 @@ public final class LavaFlowFrameStats {
         copyBarriersAtReport = copyBarriers;
         indirectNativeAtReport = indirectNative;
         indirectExpandedAtReport = indirectExpanded;
+        pipelinesCreatedAtReport = pipelinesCreated;
+        pipelineNanosAtReport = pipelineNanos;
         uploadCallsAtReport = uploadCalls;
         uploadBytesAtReport = uploadBytes;
         uploadNanosAtReport = uploadNanos;
@@ -725,6 +738,12 @@ public final class LavaFlowFrameStats {
                 p99Millis, minMillis,
                 gpuSamplesSince == 0 ? "-" : String.format("%.2f", gpuMillisPerFrame),
                 outsideMillisPerFrame, passesPerFrame, passSplitsPerFrame));
+        if (pipelinesCreated != pipelinesCreatedAtReport) {
+            long created = pipelinesCreated - pipelinesCreatedAtReport;
+            double totalMs = (pipelineNanos - pipelineNanosAtReport) / 1e6;
+            lines.add(String.format("[lavaflow:pipe] 新建=%d cpu=%.0fms 单条平均=%.0fms",
+                    created, totalMs, created == 0 ? 0 : totalMs / created));
+        }
         if (uploadCalls != uploadCallsAtReport) {
             double callsPerFrame = framesSince == 0 ? 0 : (uploadCalls - uploadCallsAtReport) / (double) framesSince;
             double bytesPerFrame = framesSince == 0 ? 0 : (uploadBytes - uploadBytesAtReport) / (double) framesSince;
