@@ -252,12 +252,6 @@ public final class LavaFlowFrameStats {
         }
     }
 
-    public static void uploadRecorded(long bytes, long nanos) {
-        uploadCalls++;
-        uploadBytes += bytes;
-        uploadNanos += nanos;
-    }
-
     /** Indirect draws issued as one indirect command each. See {@link #indirectNative(int)}. */
     public static void indirectSplit(int commands) {
         if (!ENABLED) return;
