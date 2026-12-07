@@ -408,7 +408,14 @@ final class LavaFlowRenderPipeline implements CompiledRenderPipeline, AutoClosea
                 create.renderPass(renderPass).subpass(0);
             }
             LongBuffer out = stack.mallocLong(1);
-            check(vkCreateGraphicsPipelines(device.context().device(), 0, create, null, out), "vkCreateGraphicsPipelines");
+            long pipelineStarted = System.nanoTime();
+            check(vkCreateGraphicsPipelines(device.context().device(), device.context().pipelineCache(),
+                    create, null, out), "vkCreateGraphicsPipelines");
+            long pipelineNanos = System.nanoTime() - pipelineStarted;
+            if (pipelineNanos >= 50_000_000L) {
+                System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
+                        String.format("[pipe] %s 编译耗时 %.0fms", info.name(), pipelineNanos / 1e6));
+            }
             return out.get(0);
         }
     }
