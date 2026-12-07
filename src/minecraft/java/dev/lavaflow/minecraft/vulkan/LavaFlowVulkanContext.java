@@ -7,6 +7,7 @@ import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.*;
 
+import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
 import java.util.ArrayList;
@@ -625,6 +626,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             PointerBuffer out = stack.mallocPointer(1);
             check(vkCreateDevice(physicalDevice, info, null, out), "vkCreateDevice");
             device = new VkDevice(out.get(0), physicalDevice, info);
+            createPipelineCache();
             PointerBuffer q = stack.mallocPointer(1);
             vkGetDeviceQueue(device, graphicsFamily, 0, q); graphicsQueue = new VkQueue(q.get(0), device);
             if (presentFamily == graphicsFamily) {
@@ -856,9 +858,81 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
         }
     }
 
+    // ---- 管线缓存 ----------------------------------------------------------------
+    // Mali 的着色器编译发生在管线创建/首次绘制，一次能到几百毫秒，全落在进世界那几帧里。VkPipelineCache
+    // 让驱动把编译产物存成一块 blob：第一次跑还是慢，之后启动直接复用。此前 vkCreateGraphicsPipelines
+    // 的 pipelineCache 参数是 0，等于每次启动都从头编译。前端那个 PipelineCache 缓存的是管线对象，
+    // 不是这份编译产物，两者不是一回事。
+    //
+    // 2026-12-07 在 Mali-G76 上实测：本机没有可测收益（载入后进世界卡顿分毫未减，也没有一条管线
+    // 编译超过 50ms），但代价只是一个 160KB 文件，对"把编译推迟到首次绘制"的驱动有用，所以默认开。
+    private long pipelineCache = NULL;
+    private java.nio.file.Path pipelineCacheFile;
+
+    long pipelineCache() { return pipelineCache; }
+
+    private void createPipelineCache() {
+        if ("false".equalsIgnoreCase(System.getProperty("lavaflow.pipelineCache", "true"))) return;
+        try {
+            java.nio.file.Path file = java.nio.file.Path.of(
+                    System.getProperty("lavaflow.pipelineCacheFile", "lavaflow-pipeline-cache.bin"));
+            pipelineCacheFile = file;
+            ByteBuffer initial = null;
+            if (java.nio.file.Files.isRegularFile(file)) {
+                byte[] data = java.nio.file.Files.readAllBytes(file);
+                if (data.length > 0 && data.length < (32 << 20)) {
+                    initial = MemoryUtil.memAlloc(data.length);
+                    initial.put(data).flip();
+                }
+            }
+            try (MemoryStack stack = stackPush()) {
+                VkPipelineCacheCreateInfo info = VkPipelineCacheCreateInfo.calloc(stack).sType$Default();
+                if (initial != null) info.pInitialData(initial);
+                LongBuffer out = stack.mallocLong(1);
+                if (vkCreatePipelineCache(device, info, null, out) == VK_SUCCESS) pipelineCache = out.get(0);
+            }
+            if (initial != null) MemoryUtil.memFree(initial);
+            System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
+                    "[cache] 管线缓存" + (initial == null ? "新建（这次启动会编译全部着色器）" : "已载入"));
+        } catch (Throwable failure) {
+            pipelineCache = NULL;
+            System.getLogger("LavaFlow").log(System.Logger.Level.WARNING,
+                    "[cache] 管线缓存不可用，退回每次编译：" + failure);
+        }
+    }
+
+    /** 存回磁盘：驱动私有 blob，只有同一驱动同一设备能复用。 */
+    private void savePipelineCache() {
+        if (pipelineCache == NULL || pipelineCacheFile == null) return;
+        try (MemoryStack stack = stackPush()) {
+            PointerBuffer size = stack.mallocPointer(1);
+            if (vkGetPipelineCacheData(device, pipelineCache, size, null) != VK_SUCCESS) return;
+            int bytes = (int) Math.min(size.get(0), 32L << 20);
+            if (bytes <= 0) return;
+            ByteBuffer data = MemoryUtil.memAlloc(bytes);
+            try {
+                if (vkGetPipelineCacheData(device, pipelineCache, size, data) != VK_SUCCESS) return;
+                byte[] out = new byte[bytes];
+                data.get(out);
+                java.nio.file.Files.write(pipelineCacheFile, out);
+                System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
+                        "[cache] 管线缓存已存回磁盘：" + bytes + " 字节");
+            } finally {
+                MemoryUtil.memFree(data);
+            }
+        } catch (Throwable failure) {
+            System.getLogger("LavaFlow").log(System.Logger.Level.WARNING, "[cache] 管线缓存存盘失败：" + failure);
+        }
+    }
+
     @Override public void close() {
         if (closed) return; closed = true;
         if (device != null) vkDeviceWaitIdle(device);
+        if (device != null && pipelineCache != NULL) {
+            savePipelineCache();
+            vkDestroyPipelineCache(device, pipelineCache, null);
+            pipelineCache = NULL;
+        }
         if (device != null) {
             for (long framebuffer : legacyFramebuffers.values()) vkDestroyFramebuffer(device, framebuffer, null);
             legacyFramebuffers.clear();
