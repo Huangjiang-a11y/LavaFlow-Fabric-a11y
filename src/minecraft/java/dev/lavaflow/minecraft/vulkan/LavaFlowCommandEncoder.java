@@ -790,7 +790,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
      *               是主机写入还是纯拷贝。
      */
     private void copyToBuffer(GpuBufferSlice source, GpuBufferSlice destination, String origin) {
-        long uploadStarted = System.nanoTime();
         if (source.length() > destination.length()) throw new IllegalArgumentException("Destination buffer slice is too small");
         if (!LavaFlowSync.NARROW_BARRIER && !LavaFlowSync.COPY_BARRIER_EAGER) {
             long sourceHandle = buffer(source).handle();
@@ -853,7 +852,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 noteBufferWritten(destination);
             }
         }
-        LavaFlowFrameStats.uploadRecorded(source.length(), System.nanoTime() - uploadStarted);
     }
     @Override public void writeToTexture(GpuTexture target, ByteBuffer source, int mip, int layer, int x, int y, int width, int height) {
         // 复用 transient 的映射 staging，而不是为每次上传单独建一个 buffer。资源重载和进世界时贴图
@@ -865,7 +863,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         copyBufferToTexture(staging, 0, 0, width, height, target, x, y, width, height, mip, layer);
     }
     @Override public void copyBufferToTexture(GpuBufferSlice source, int rowOffset, int imageOffset, int rowLength, int imageHeight, GpuTexture target, int x, int y, int width, int height, int mip, int layer) {
-        long uploadStarted = System.nanoTime();
         flushBufferWriteBarrier();
         LavaFlowGpuTexture texture = texture(target); transitionTo(texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         long offset = source.offset() + (long)(rowOffset + imageOffset * rowLength) * target.getFormat().blockSize();
@@ -879,8 +876,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         if ((target.usage() & GpuTexture.USAGE_TEXTURE_BINDING) != 0) {
             transitionTo(texture, LavaFlowVk.sampledLayout());
         }
-        LavaFlowFrameStats.uploadRecorded((long) width * height * target.getFormat().blockSize(),
-                System.nanoTime() - uploadStarted);
     }
     // 26.4 dropped both the Runnable callback and the whole-texture overload from CommandEncoderBackend:
     // a readback that needs to be waited on now goes through GpuFence (createFence), so there is nothing

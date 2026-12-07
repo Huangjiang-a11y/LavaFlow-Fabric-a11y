@@ -96,12 +96,6 @@ public final class LavaFlowFrameStats {
     private static long pipelinesCreatedAtReport;
     private static long pipelineNanosAtReport;
 
-    private static long uploadCalls;
-    private static long uploadBytes;
-    private static long uploadNanos;
-    private static long uploadCallsAtReport;
-    private static long uploadBytesAtReport;
-    private static long uploadNanosAtReport;
     private static long indirectSplit;
     private static long indirectSkipped;
     private static long indirectNativeAtReport;
@@ -652,9 +646,6 @@ public final class LavaFlowFrameStats {
         indirectExpandedAtReport = indirectExpanded;
         pipelinesCreatedAtReport = pipelinesCreated;
         pipelineNanosAtReport = pipelineNanos;
-        uploadCallsAtReport = uploadCalls;
-        uploadBytesAtReport = uploadBytes;
-        uploadNanosAtReport = uploadNanos;
         indirectSplitAtReport = indirectSplit;
         indirectSkippedAtReport = indirectSkipped;
         submitsAtReport = submits;
@@ -756,14 +747,6 @@ public final class LavaFlowFrameStats {
             double totalMs = (pipelineNanos - pipelineNanosAtReport) / 1e6;
             lines.add(String.format("[lavaflow:pipe] 新建=%d cpu=%.0fms 单条平均=%.0fms",
                     created, totalMs, created == 0 ? 0 : totalMs / created));
-        }
-        if (uploadCalls != uploadCallsAtReport) {
-            double callsPerFrame = framesSince == 0 ? 0 : (uploadCalls - uploadCallsAtReport) / (double) framesSince;
-            double bytesPerFrame = framesSince == 0 ? 0 : (uploadBytes - uploadBytesAtReport) / (double) framesSince;
-            double totalMs = (uploadNanos - uploadNanosAtReport) / 1e6;
-            lines.add(String.format("[lavaflow:upload] calls=%.1f bytes=%.2fMB cpu=%.2fms total=%.0fms",
-                    callsPerFrame, bytesPerFrame / 1048576.0,
-                    framesSince == 0 ? 0 : totalMs / framesSince, totalMs));
         }
         if (!passCounts.isEmpty()) {
             lines.add(passCountLine(framesSince));
