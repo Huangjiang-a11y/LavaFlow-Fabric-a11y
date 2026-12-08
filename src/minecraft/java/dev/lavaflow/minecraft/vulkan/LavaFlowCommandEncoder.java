@@ -609,6 +609,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         if (pendingTransitionsOut.isEmpty()) return;
         java.util.LinkedHashMap<Long, java.util.List<PendingTransition>> groups = new java.util.LinkedHashMap<>();
         for (PendingTransition pending : pendingTransitionsOut) {
+            // 通道外这条队列尤其容易踩到：入队之后到 flush 之前，纹理可能已经被关掉了
+            // （单测的回收阶段、切画质、关世界都是这个形状）。为已销毁的 VkImage 发屏障，
+            // 验证层直接报 pImageMemoryBarriers[i].image Invalid VkImage Object。
+            if (pending.texture.isClosed()) continue;
             int srcStage = sourceStageForLayout(pending.sourceLayout);
             int dstStage = destinationStageForLayout(pending.targetLayout);
             long key = ((long) srcStage << 32) | (dstStage & 0xffffffffL);
