@@ -731,6 +731,10 @@ public final class LavaFlowFrameStats {
         String topViewLabels = topRetiredViewLabels();
         // 必须在 updateReportBaselines() 之前算：那一调用会把基线推平，之后再比增量永远是 0。
         String layoutLine = layoutTransitionLine(framesSince);
+        // 同样必须在 updateReportBaselines() 之前取：那一调用会把基线推平，之后算增量永远是 0。
+        long mapsSince = mapCalls - mapCallsAtReport;
+        long pipelinesSince = pipelinesCreated - pipelinesCreatedAtReport;
+        double pipelineMillisSince = (pipelineNanos - pipelineNanosAtReport) / 1e6;
         updateReportBaselines();
         double passMillisPerFrame = gpuSamplesSince == 0 ? 0
                 : (passGpuFrameMillis - passGpuFrameMillisAtReport) / gpuSamplesSince;
@@ -743,16 +747,14 @@ public final class LavaFlowFrameStats {
                 p99Millis, minMillis,
                 gpuSamplesSince == 0 ? "-" : String.format("%.2f", gpuMillisPerFrame),
                 outsideMillisPerFrame, passesPerFrame, passSplitsPerFrame));
-        if (mapCalls != mapCallsAtReport) {
-            long maps = mapCalls - mapCallsAtReport;
+        if (mapsSince != 0) {
             lines.add(String.format("[lavaflow:map] map 调用=%.1f 次/帧（本窗口 %d 次）",
-                    framesSince == 0 ? 0 : (double) maps / framesSince, maps));
+                    framesSince == 0 ? 0 : (double) mapsSince / framesSince, mapsSince));
         }
-        if (pipelinesCreated != pipelinesCreatedAtReport) {
-            long created = pipelinesCreated - pipelinesCreatedAtReport;
-            double totalMs = (pipelineNanos - pipelineNanosAtReport) / 1e6;
+        if (pipelinesSince != 0) {
             lines.add(String.format("[lavaflow:pipe] 新建=%d cpu=%.0fms 单条平均=%.0fms",
-                    created, totalMs, created == 0 ? 0 : totalMs / created));
+                    pipelinesSince, pipelineMillisSince,
+                    pipelinesSince == 0 ? 0 : pipelineMillisSince / pipelinesSince));
         }
         if (!passCounts.isEmpty()) {
             lines.add(passCountLine(framesSince));
