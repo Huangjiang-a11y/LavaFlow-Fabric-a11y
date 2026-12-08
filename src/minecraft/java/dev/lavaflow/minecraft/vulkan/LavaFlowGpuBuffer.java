@@ -12,7 +12,6 @@ import org.lwjgl.vulkan.VkMemoryRequirements;
 
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
-import java.util.concurrent.atomic.AtomicBoolean;
 import dev.lavaflow.vulkan.VulkanException;
 
 import static org.lwjgl.system.MemoryStack.stackPush;
@@ -243,17 +242,45 @@ final class LavaFlowGpuBuffer implements GpuBuffer {
         ByteBuffer data = MemoryUtil.memByteBuffer(base + offset, (int) length);
         if (write) hostAuthoritative = true;
         liveViews++;
-        AtomicBoolean released = new AtomicBoolean();
-        int watchedUsage = usage();
-        long watchedHandle = buffer;
-        return new GpuBufferSlice.MappedView(new GpuBufferSlice(this, offset, length), data, () -> {
-            // 诊断：主机写完这一段后再扫一遍，查非有限值与量级离谱的坐标。
-            if (write) LavaFlowDataWatch.onUpload("mapped write", watchedUsage, LavaFlowGpuBuffer.this, offset,
-                    data.duplicate().position(0).limit(data.capacity()));
-            if (released.compareAndSet(false, true)) {
-                synchronized (LavaFlowGpuBuffer.this) { liveViews--; }
+        LavaFlowFrameStats.mapRecorded();
+        return new GpuBufferSlice.MappedView(new GpuBufferSlice(this, offset, length), data,
+                new ViewRelease(this, write, offset, data));
+    }
+
+    /**
+     * map() 的回收句柄。
+     *
+     * <p>以前这里是 {@code AtomicBoolean} + lambda：每次 map 多两个对象，而且 lambda 的参数位置上写着
+     * {@code data.duplicate()}，参数是<b>先求值后传参</b>的，所以哨兵即使关着（默认关闭）也照样每次
+     * 分配一个 ByteBuffer。区块网格就是走这条路上传的，进世界时每帧成千上万次，白扔的对象全压在
+     * 年轻代上。现在回收状态挂在这个对象上（视图对象本身反正要分配），duplicate 移到 ENABLED 判断里面。
+     */
+    private static final class ViewRelease implements Runnable {
+        private final LavaFlowGpuBuffer buffer;
+        private final boolean writes;
+        private final long offset;
+        private final ByteBuffer data;
+        private boolean released;
+
+        ViewRelease(LavaFlowGpuBuffer buffer, boolean writes, long offset, ByteBuffer data) {
+            this.buffer = buffer;
+            this.writes = writes;
+            this.offset = offset;
+            this.data = data;
+        }
+
+        @Override public void run() {
+            synchronized (buffer) {
+                if (released) return;
+                released = true;
+                buffer.liveViews--;
             }
-        });
+            // 诊断：主机写完这一段后再扫一遍，查非有限值与量级离谱的坐标。
+            if (writes && LavaFlowDataWatch.ENABLED) {
+                LavaFlowDataWatch.onUpload("mapped write", buffer.usage(), buffer, offset,
+                        data.duplicate().position(0).limit(data.capacity()));
+            }
+        }
     }
 
     /**

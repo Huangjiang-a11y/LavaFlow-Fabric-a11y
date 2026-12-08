@@ -91,6 +91,10 @@ public final class LavaFlowFrameStats {
     private static long indirectExpanded;
     /** 上传侧记账：调用次数、字节数、主机侧耗时（进入世界那一阵的卡顿要先分清是不是这里）。 */
     /** 管线创建记账：次数与主机耗时。进世界那几帧的秒级卡顿多半在这里。 */
+    /** map() 次数：区块网格上传走这条，进世界时每帧可能上千次。 */
+    private static long mapCalls;
+    private static long mapCallsAtReport;
+
     private static long pipelinesCreated;
     private static long pipelineNanos;
     private static long pipelinesCreatedAtReport;
@@ -243,6 +247,8 @@ public final class LavaFlowFrameStats {
      * <p>超过 50ms 的单条会立刻打一行（带名字）：进世界那几秒的卡顿如果真是着色器编译，这一行就是
      * 直接证据——聚合统计在启动期会被基线吞掉，逐条打白名单式的慢项反而可靠。
      */
+    public static void mapRecorded() { mapCalls++; }
+
     public static void pipelineCreated(String name, long nanos) {
         pipelinesCreated++;
         pipelineNanos += nanos;
@@ -638,6 +644,7 @@ public final class LavaFlowFrameStats {
         copyBarriersAtReport = copyBarriers;
         indirectNativeAtReport = indirectNative;
         indirectExpandedAtReport = indirectExpanded;
+        mapCallsAtReport = mapCalls;
         pipelinesCreatedAtReport = pipelinesCreated;
         pipelineNanosAtReport = pipelineNanos;
         indirectSplitAtReport = indirectSplit;
@@ -736,6 +743,11 @@ public final class LavaFlowFrameStats {
                 p99Millis, minMillis,
                 gpuSamplesSince == 0 ? "-" : String.format("%.2f", gpuMillisPerFrame),
                 outsideMillisPerFrame, passesPerFrame, passSplitsPerFrame));
+        if (mapCalls != mapCallsAtReport) {
+            long maps = mapCalls - mapCallsAtReport;
+            lines.add(String.format("[lavaflow:map] map 调用=%.1f 次/帧（本窗口 %d 次）",
+                    framesSince == 0 ? 0 : (double) maps / framesSince, maps));
+        }
         if (pipelinesCreated != pipelinesCreatedAtReport) {
             long created = pipelinesCreated - pipelinesCreatedAtReport;
             double totalMs = (pipelineNanos - pipelineNanosAtReport) / 1e6;
