@@ -582,6 +582,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     boolean renderPassOpen() { return renderPassOpen; }
 
     void transition(LavaFlowGpuTexture texture, int targetLayout) {
+        // 已销毁的纹理不再入队：它可能是在转换之后、屏障发出之前被关掉的（切画质、关世界、
+        // 单测的回收阶段都会这样），那样的屏障会引用一张失效的 VkImage。
+        // 验证层的原话：pImageMemoryBarriers[0].image Invalid VkImage Object。
+        if (texture.isClosed()) return;
         int sourceLayout = texture.layout();
         if (sourceLayout == targetLayout) return;
         if (transitionBatching) {
@@ -1005,6 +1009,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         java.util.List<Integer> srcStages = new java.util.ArrayList<>();
         java.util.List<Integer> dstStages = new java.util.ArrayList<>();
         for (PendingTransition pt : batch) {
+            // 入队之后才被关掉的，同样要跳过：这一批可能在回收阶段才 flush。
+            if (pt.texture.isClosed()) continue;
             int src = sourceStageForLayout(pt.sourceLayout);
             int dst = destinationStageForLayout(pt.targetLayout);
             int group = -1;
@@ -1021,6 +1027,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         }
         for (int g = 0; g < groups.size(); g++) {
             java.util.List<PendingTransition> members = groups.get(g);
+            if (members.isEmpty()) continue;
             VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(members.size(), stack);
             for (int i = 0; i < members.size(); i++) {
                 PendingTransition pt = members.get(i);
