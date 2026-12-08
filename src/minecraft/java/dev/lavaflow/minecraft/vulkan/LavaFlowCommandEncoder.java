@@ -1068,6 +1068,17 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     /** Flush pending image transitions and memory barriers inside render passes.
      *  In dynamic rendering, vkCmdPipelineBarrier cannot be called inside a render pass instance,
      *  so we accumulate and flush at endPassNow() after the render pass ends. */
+    /**
+     * 通道内是否有待发的屏障。
+     *
+     * <p>绘制路径上每笔都要调一次 {@code flushPendingBarriersIn}，而它本身的第一行就是同样的判断；
+     * 真正贵的是外面那层 {@code MemoryStack.stackPush()}——几千笔 draw 就是几千次压栈/出栈。让调用方
+     * 先用这个只读两个字段的方法判一下，空队列时连栈都不用碰。
+     */
+    boolean hasPendingBarriersIn() {
+        return !pendingTransitionsIn.isEmpty() || pendingBufferWriteBarriersIn > 0;
+    }
+
     void flushPendingBarriersIn(MemoryStack stack) {
         if (pendingTransitionsIn.isEmpty() && pendingBufferWriteBarriersIn == 0) return;
 

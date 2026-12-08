@@ -225,6 +225,9 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     // place rather than allocated per call. Callers that may re-enter the fill (pushDescriptors ->
     // splitForSampledTransitions) hand the filled list down instead of calling back in.
     private final List<LavaFlowGpuTexture> sampledScratch = new ArrayList<>();
+    /** 采样纹理集合的代：只在"绑定变化"时自增，见 {@link #sampledTextures()}。 */
+    private int sampledEpoch;
+    private int sampledScannedEpoch = -1;
     // The legacy path builds its format/load-op arrays once, at construction; the all-load variant used
     // when the pass is split is built once too. Both are keyed by the render pass cache, which copies
     // what it retains, so reusing one pair of arrays is safe.
@@ -266,6 +269,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         begun = false;
         ended = false;
         descriptorsDirty = true;
+        sampledEpoch++;
         pendingVertexMask = 0;
         pendingIndexBuffer = 0;
         pendingIndexType = -1;
@@ -1255,6 +1259,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         for (int i = 0; i < uniformCount; i++) uniforms.add(null);
         if (begun) recordPipelineBind();
         descriptorsDirty = true;
+        sampledEpoch++;
     }
     @Override public void setUniform(int index, Object value) {
         if (index < 0 || index >= uniforms.size()) {
@@ -1267,6 +1272,8 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         uniforms.set(index, value);
         LavaFlowFrameStats.uniformChanged();
         descriptorsDirty = true;
+        // 缓冲切片（每笔 draw 都会换）不影响采样纹理集合；纹理型 uniform 才会。
+        if (!(value instanceof GpuBufferSlice)) sampledEpoch++;
     }
     @Override public void pushConstants(ByteBuffer value) {
         if (pipeline == null) throw new IllegalStateException("Must bind a pipeline before pushing constants");
@@ -1353,7 +1360,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         // 之后，剩下的非间接绘制（实体、方块实体、第一人称手臂）正好走这条路，真机表现就是
         // 尖刺变少但没消失。
         flushPendingBufferBarrier();
-        if (encoder.renderPassOpen()) {
+        if (encoder.hasPendingBarriersIn()) {
             try (MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) { encoder.flushPendingBarriersIn(stack); }
         }
         pushDescriptors();
@@ -1391,7 +1398,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         if (drawCount <= 0) return;
         seqDraws += drawCount;
         flushPendingBufferBarrier();
-        if (encoder.renderPassOpen()) {
+        if (encoder.hasPendingBarriersIn()) {
             try (MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) { encoder.flushPendingBarriersIn(stack); }
         }
         pushDescriptors();
@@ -1440,7 +1447,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     @Override public void multiDrawIndexed(PointerBuffer buffers, IntBuffer counts, IntBuffer baseVertices, int instanceCount) { unsupported(); }
     @Override public void drawIndexedIndirect(GpuBufferSlice buffer, int count) {
         flushPendingBufferBarrier();
-        if (encoder.renderPassOpen()) {
+        if (encoder.hasPendingBarriersIn()) {
             try (MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) { encoder.flushPendingBarriersIn(stack); }
         }
         pushDescriptors();
@@ -1509,7 +1516,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     @Override public void draw(int vertexCount, int instanceCount, int firstVertex, int firstInstance) {
         seqDraws++;
         flushPendingBufferBarrier();
-        if (encoder.renderPassOpen()) {
+        if (encoder.hasPendingBarriersIn()) {
             try (MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) { encoder.flushPendingBarriersIn(stack); }
         }
         pushDescriptors();
@@ -1520,7 +1527,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     @Override public void multiDraw(IntBuffer counts, IntBuffer firstVertices, int instanceCount) { unsupported(); }
     @Override public void drawIndirect(GpuBufferSlice buffer, int count) {
         flushPendingBufferBarrier();
-        if (encoder.renderPassOpen()) {
+        if (encoder.hasPendingBarriersIn()) {
             try (MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) { encoder.flushPendingBarriersIn(stack); }
         }
         pushDescriptors();
@@ -1834,9 +1841,20 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     // Input attachment textures are read via subpassLoad, not sampled. They don't need to be
     // in sampled layout and shouldn't be listed here.
     
+    /**
+     * 当前绑定的采样纹理，按 uniform 槽序。
+     *
+     * <p>这份集合只在"绑定了哪张纹理"变化时才会变——换管线、换某个槽的内容。而调用方
+     * {@link #pushDescriptors()} 是每笔 draw 都走一遍的：以前每次都重新遍历管线全部槽位、逐个
+     * {@code instanceof} 判断，几千笔 draw 就是几千次全量扫描。现在用一个代计数器把它压成
+     * "代没变就直接复用"。缓冲型 uniform（切片偏移）变化不会进这个代，它们不影响采样纹理集合。
+     */
     private List<LavaFlowGpuTexture> sampledTextures() {
-        sampledScratch.clear();
-        sampledTexturesCollect(sampledScratch);
+        if (sampledEpoch != sampledScannedEpoch) {
+            sampledScratch.clear();
+            sampledTexturesCollect(sampledScratch);
+            sampledScannedEpoch = sampledEpoch;
+        }
         return sampledScratch;
     }
 
