@@ -527,6 +527,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     boolean renderPassOpen() { return renderPassOpen; }
 
     void transition(LavaFlowGpuTexture texture, int targetLayout) {
+        // 已销毁的纹理不再入队：它可能是在转换之后、屏障发出之前被关掉的（切画质、关世界、
+        // 单测的回收阶段都是这个形状），那样的屏障会引用一张失效的 VkImage。
+        if (texture.isClosed()) return;
         int sourceLayout = texture.layout();
         if (sourceLayout == targetLayout) return;
         if (transitionBatching) {
@@ -554,6 +557,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         if (pendingTransitionsOut.isEmpty()) return;
         java.util.LinkedHashMap<Long, java.util.List<PendingTransition>> groups = new java.util.LinkedHashMap<>();
         for (PendingTransition pending : pendingTransitionsOut) {
+            // 入队之后到 flush 之前被关掉的，跳过：验证层会报 Invalid VkImage Object。
+            if (pending.texture.isClosed()) continue;
             int srcStage = sourceStageForLayout(pending.sourceLayout);
             int dstStage = destinationStageForLayout(pending.targetLayout);
             long key = ((long) srcStage << 32) | (dstStage & 0xffffffffL);
@@ -968,6 +973,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         java.util.List<Integer> srcStages = new java.util.ArrayList<>();
         java.util.List<Integer> dstStages = new java.util.ArrayList<>();
         for (PendingTransition pt : batch) {
+            if (pt.texture.isClosed()) continue;
             int src = sourceStageForLayout(pt.sourceLayout);
             int dst = destinationStageForLayout(pt.targetLayout);
             int group = -1;
@@ -984,6 +990,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         }
         for (int g = 0; g < groups.size(); g++) {
             java.util.List<PendingTransition> members = groups.get(g);
+            if (members.isEmpty()) continue;
             VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(members.size(), stack);
             for (int i = 0; i < members.size(); i++) {
                 PendingTransition pt = members.get(i);
