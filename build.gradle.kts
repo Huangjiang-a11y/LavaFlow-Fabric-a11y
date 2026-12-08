@@ -1,7 +1,7 @@
 plugins {
     java
     application
-    id("net.fabricmc.fabric-loom") version "1.18-SNAPSHOT"
+    id("net.fabricmc.fabric-loom") version "1.19.7"
 }
 
 group = "dev.lavaflow"
