@@ -644,6 +644,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
 
     /** 唯一的布局转换入口：统计、记录屏障、设置 pendingLayout（真正提交屏障时 commit）。 */
     void transitionTo(LavaFlowGpuTexture texture, int targetLayout) {
+        // 已销毁的纹理不再入队：它可能是在转换之后、屏障真正发出之前被关掉的（切画质、关世界、
+        // 单测的回收阶段都是这个形状），那样的屏障会引用一张失效的 VkImage。
+        // 验证层的原话：pImageMemoryBarriers[i].image Invalid VkImage Object。
+        if (texture.isClosed()) return;
         endPassNow();
         int sourceLayout = texture.effectiveLayout();
         if (sourceLayout == targetLayout) return;
@@ -985,6 +989,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         java.util.List<Integer> dstStages = new java.util.ArrayList<>();
 
         for (PendingTransition pt : pendingTransitionsOut) {
+            // 入队之后才被关掉的，同样跳过。
+            if (pt.texture.isClosed()) continue;
             int src = sourceStageForLayout(pt.sourceLayout);
             int dst = destinationStageForLayout(pt.targetLayout);
             int idx = -1;
@@ -1074,6 +1080,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         java.util.List<Integer> dstStages = new java.util.ArrayList<>();
 
         for (PendingTransition pt : pendingTransitionsIn) {
+            // 入队之后才被关掉的，同样跳过。
+            if (pt.texture.isClosed()) continue;
             int src = sourceStageForLayout(pt.sourceLayout);
             int dst = destinationStageForLayout(pt.targetLayout);
             int idx = -1;
