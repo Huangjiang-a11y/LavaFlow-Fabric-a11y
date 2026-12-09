@@ -10,15 +10,15 @@
 
 | 分支 | Minecraft | 当前版本 | 定位 |
 | --- | --- | --- | --- |
-| `26.4` | 26.4-pre-2 | 0.1.7-alpha | 主开发分支，新特性先落这里 |
-| `26.3` | 26.3 | 0.1.7-beta | 跟随 26.3 稳定版 |
-| `26.2` | 26.2 | 0.1.7-beta | 跟随 26.2 稳定版 |
+| `26.4` | 26.4（正式版） | 0.1.8 | 主开发分支，新特性先落这里 |
+| `26.3` | 26.3 | 0.1.8 | 跟随 26.3 稳定版 |
+| `26.2` | 26.2 | 0.1.8 | 跟随 26.2 稳定版 |
 
 LavaFlow 是 Minecraft Blaze3D API 的实验性 Vulkan 1.1 图形后端。它用 LavaFlow 自有的 LWJGL Vulkan 实现替换了实际执行的 Blaze3D 渲染路径，并且从不调用 OpenGL。
 
 ## 快速开始
 
-1. 取对应分支的构建产物：`lavaflow-<Minecraft 版本>-0.1.7-*.jar`（Release 页面或 CI 产物）。
+1. 取对应分支的构建产物：`lavaflow-<Minecraft 版本>-0.1.8.jar`（Release 页面或 CI 产物）。
 2. 放进该实例的 `mods` 目录。
 3. 把实例的图形 API 选为 Vulkan，用 Java 25 启动。
 4. 出问题先看 `logs/latest.log` 里以 `[LavaFlow` 开头的行；诊断开关见[验证与诊断](#验证与诊断)。
@@ -44,7 +44,7 @@ LavaFlow 是 Minecraft Blaze3D API 的实验性 Vulkan 1.1 图形后端。它用
 
 | 组件 | 目标 |
 | --- | --- |
-| Minecraft | 26.4-pre-2（`26.4` 分支）；26.3（`26.3` 分支）；26.2（`26.2` 分支） |
+| Minecraft | 26.4 正式版（`26.4` 分支）；26.3（`26.3` 分支）；26.2（`26.2` 分支） |
 | 模组加载器 | Fabric Loader 0.19.5 或更高 |
 | Minecraft 运行时 | Java 25 |
 | 图形 API | Vulkan 1.1 |
@@ -236,9 +236,20 @@ Sodium 0.9.2 通过 Blaze3D 渲染通道 API 发起地形绘制（`RenderPass.mu
 
 - JDK 25
 - Vulkan 1.1 loader 与驱动
-- Gradle 9.5.1 或兼容版本
+- Gradle 9.8.0 或更高（`26.4` 分支的 Loom 1.19.7 硬性要求；26.3/26.2 仍可用 9.7.1）
 
-Fabric Loom 会在首次构建时自动下载对应版本的 Minecraft 客户端（本分支为 26.4-pre-2）。
+Fabric Loom 会在首次构建时自动下载对应版本的 Minecraft 客户端（本分支为 26.4）。
+
+`26.4` 分支的构建配置与另外两条不同，原因只有一个：**26.4 正式版和它的 RC 把 78 个依赖改成了
+`3.4.3-mojang` 这种 Mojang fork 后缀**（lwjgl、jna、lz4 等）。
+
+- Loom 1.18 把版本号按 `.` 切段逐段转 int，遇到 `3.4.3-mojang` 抛
+  `NumberFormatException: For input string: "3-mojang"`，构建在配置阶段就挂，因此升到 **1.19.7**。
+- Fabric 只为 `-SNAPSHOT` 发插件 marker，固定版本没有 `fabric-loom.gradle.plugin:1.19.7`，
+  所以 `settings.gradle.kts` 用 `resolutionStrategy` 把插件 id 映射到 `net.fabricmc:fabric-loom`。
+- 1.19.7 又要求 Gradle ≥ 9.8.0，wrapper 与 CI 的 `gradle-version` 一起升到 9.8.2。
+
+版本 id 本身没有问题：`26.4` 在 Mojang 的 `version_manifest_v2` 与 Fabric meta 里都存在。
 
 构建并完整测试项目：
 
@@ -476,7 +487,7 @@ top_retired_view=UI items atlas=481, UI items atlas depth=481
 
 ## 在 Fabric 上安装
 
-1. 将 `build/libs/lavaflow-26.4-pre-2-0.1.7-alpha.jar` 复制到 Minecraft 26.4-pre-2 实例的 `mods` 目录。
+1. 将 `build/libs/lavaflow-26.4-0.1.8.jar` 复制到 Minecraft 26.4 实例的 `mods` 目录。
 2. 选择 Vulkan 作为实例的图形后端。
 3. 使用 Java 25 启动 Minecraft。
 
@@ -485,7 +496,7 @@ Sodium 为可选依赖，装上可启用 LavaFlow 上的 Vulkan 地形渲染路�
 对于 Android 上的 FCL，典型的模组路径为：
 
 ```text
-/storage/emulated/0/FCL/.minecraft/versions/26.4-pre-2-Fabric/mods/
+/storage/emulated/0/FCL/.minecraft/versions/26.4-Fabric/mods/
 ```
 
 具体实例目录可能因启动器配置而异。
@@ -593,6 +604,62 @@ Sodium 为可选依赖，装上可启用 LavaFlow 上的 Vulkan 地形渲染路�
 
 **给后来者的一条坑**：`[lavaflow:map]` / `[lavaflow:pipe]` 这类"窗口增量"必须在 `updateReportBaselines()` **之前**取差值。那一调用会把所有基准推平，之后再比永远是 0——这两条诊断第一版就是这么静默失效的。
 
+
+## 三条分支的同步边界
+
+三条分支适配三个不同的 Minecraft 版本，**没有共同祖先**，代码差异来自游戏接口的不同，不是谁落后于谁。
+
+| 能力 | `26.4` | `26.3` | `26.2` | 说明 |
+| --- | --- | --- | --- | --- |
+| 磁盘持久化的 `VkPipelineCache` | 有 | 有 | 有 | 默认开，`-Dlavaflow.pipelineCache=false` 关 |
+| `map()` 零分配 | 有 | 有 | 有 | 去掉每次 map 的 `AtomicBoolean`/lambda/`duplicate()` |
+| 屏障跳过已销毁的纹理 | 有 | 有 | 有 | 修的是切画质、关世界时引用失效 `VkImage` |
+| 采样纹理集合缓存 | 有 | 有 | 无此结构 | 26.2 用绑定表 + 通道边界转布局，不做每笔扫描 |
+| 通道内屏障快判 | 有 | 无此队列 | 无此队列 | 26.3/26.2 的接口在通道外就把转换发掉 |
+| `[lavaflow:map]` 计数 | 有 | 有 | 有 | 26.4 另有 `[lavaflow:pipe]` 聚合行 |
+
+后两项移不过去不是取舍问题：**26.3/26.2 里没有那段代码**。26.4 之所以多出这两套机制，是因为它要满足
+OIT 的正确性——同一条通道里会中途换管线，后换上的管线可能把某张纹理当采样输入读，只扫当前管线声明的
+采样槽会漏掉它；而"在通道进行中登记布局转换"也是 26.4 的接口才允许的用法。
+
+## 每 draw 的固定开销（0.1.8）
+
+26.4 的绘制路径上，每笔 draw 原本有两处固定成本：
+
+1. `flushPendingBarriersIn` 外面套着 `MemoryStack.stackPush()`，而它自己第一行就是同样的判空。
+   空队列时这笔压栈纯属白花，几千笔 draw 就是几千次。改成先用 `hasPendingBarriersIn()`（只读两个
+   字段）判一下，空了连栈都不碰。
+2. `pushDescriptors()` 每笔都要遍历当前管线的**全部** uniform 槽、逐个 `instanceof`，只为凑出
+   "哪些纹理正被采样"这张表。这张表只在绑定变化时才变，而缓冲切片偏移每笔都换却不影响它。
+   改成代计数器：绑定变化才重建。
+
+真机读数（26.4 正式版，未锁帧）：
+
+| | `p50` | `gpu` | fps |
+| --- | --- | --- | --- |
+| 改前 | 高于 `gpu` | 6.9～7.4ms | ~130 |
+| 改后 | **7.46～7.52ms** | **7.28～7.43ms** | ~134 |
+
+CPU 已经压到 GPU 之下。这意味着**继续削 CPU 不会再涨帧**——瓶颈翻到显卡侧了，而显卡侧是地形着色
+（`Main` 通道）与后期链（`blur×5`），那是 Minecraft 自己的决定，不是后端能改的。
+
+## 日志：不带 `-D` 参数时会打印什么
+
+没有每帧无条件打印的日志。性能行（`[lavaflow:frame]` / `[hot]` / `[map]` / `[gpu]` / `[draw]`）
+全在 `-Dlavaflow.frameStats=true` 后面；其余诊断是"每个标签只打一次"的一次性输出。
+
+一次典型会话（960 行日志里属于本模组的约 55 行）：
+
+| 行 | 条数 | 触发条件 |
+| --- | --- | --- |
+| `[pass] ...` | 25 | 每个通道标签第一次建通道时一行 |
+| `[bind] ...` | 28 | 每条管线第一次绑定时一行 |
+| `[split] ...` | 1 | 通道被拆时 |
+| `[cache] ...` | 2 | 进程启动/退出各一行 |
+| `[pipe] ... 编译耗时` | 0～8 | 单条管线编译超过 50ms（首次启动、换画质设置时才有） |
+
+真机上那 8 条 `[pipe]` 出现在新实例第一次启动——`lavaflow-pipeline-cache.bin` 还不存在，全部重编。
+第二次启动应当消失；如果还在，说明缓存没被用上或画质设置变了。
 
 ## 状态
 
