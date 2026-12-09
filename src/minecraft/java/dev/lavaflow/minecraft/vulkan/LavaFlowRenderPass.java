@@ -105,6 +105,9 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     // place rather than allocated per call. Callers that may re-enter the fill (pushDescriptors ->
     // splitForSampledTransitions) hand the filled list down instead of calling back in.
     private final List<LavaFlowGpuTexture> sampledScratch = new ArrayList<>();
+    /** 采样纹理集合的代：只在"绑定变化"时自增，见 sampledTextures()。 */
+    private int sampledEpoch;
+    private int sampledScannedEpoch = -1;
     // The legacy path builds its format/load-op arrays once, at construction; the all-load variant used
     // when the pass is split is built once too. Both are keyed by the render pass cache, which copies
     // what it retains, so reusing one pair of arrays is safe.
@@ -559,6 +562,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         for (int i = 0; i < uniformCount; i++) uniforms.add(null);
         if (begun) recordPipelineBind();
         descriptorsDirty = true;
+        sampledEpoch++;
     }
     @Override public void setUniform(int index, Object value) {
         if (index < 0 || index >= uniforms.size()) {
@@ -571,6 +575,8 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         uniforms.set(index, value);
         LavaFlowFrameStats.uniformChanged();
         descriptorsDirty = true;
+        // 缓冲切片不影响采样纹理集合；纹理型 uniform 才会。
+        if (!(value instanceof GpuBufferSlice)) sampledEpoch++;
     }
     @Override public void pushConstants(ByteBuffer value) {
         if (pipeline == null) throw new IllegalStateException("Must bind a pipeline before pushing constants");
@@ -1035,12 +1041,18 @@ final class LavaFlowRenderPass implements RenderPassBackend {
 
     /** Textures behind the sampled-image uniforms currently bound, in slot order. */
     private List<LavaFlowGpuTexture> sampledTextures() {
-        sampledScratch.clear();
-        if (pipeline == null) return sampledScratch;
-        for (int index : pipeline.sampledIndices()) {
-            if (index < uniforms.size() && uniforms.get(index) instanceof TextureViewAndSampler binding) {
-                sampledScratch.add(((LavaFlowGpuTextureView) binding.view()).texture());
+        // 只在"绑定了哪张纹理"变化时重建：换管线、换某个槽的内容。缓冲切片偏移每笔 draw 都会变，
+        // 但它们不是采样纹理，不该触发重建。26.4 上同样的缓存把每帧几千笔全量扫描削成了复用。
+        if (sampledEpoch != sampledScannedEpoch) {
+            sampledScratch.clear();
+            if (pipeline != null) {
+                for (int index : pipeline.sampledIndices()) {
+                    if (index < uniforms.size() && uniforms.get(index) instanceof TextureViewAndSampler binding) {
+                        sampledScratch.add(((LavaFlowGpuTextureView) binding.view()).texture());
+                    }
+                }
             }
+            sampledScannedEpoch = sampledEpoch;
         }
         return sampledScratch;
     }
