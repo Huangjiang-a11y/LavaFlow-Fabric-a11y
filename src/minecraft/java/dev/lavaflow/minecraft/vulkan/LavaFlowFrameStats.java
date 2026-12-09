@@ -506,6 +506,12 @@ public final class LavaFlowFrameStats {
     }
 
     /** Snapshots every counter into its *AtReport companion so the next report diffs from here. */
+    /** map() 次数：区块网格上传走这条。 */
+    private static long mapCalls;
+    private static long mapCallsAtReport;
+
+    public static void mapRecorded() { mapCalls++; }
+
     private static void updateReportBaselines() {
         framesAtReport = totalFrames;
         descriptorSetsAtReport = descriptorSets;
@@ -522,6 +528,7 @@ public final class LavaFlowFrameStats {
         retiredViewsAtReport = retiredViews;
         retiredSamplersAtReport = retiredSamplers;
         retiredTexturesAtReport = retiredTextures;
+        mapCallsAtReport = mapCalls;
         // partialClearsAtReport = partialClears; // dead code: paired with partialClears
         pipelineBindsAtReport = pipelineBinds;
         pipelineRebindsAtReport = pipelineRebinds;
@@ -588,6 +595,8 @@ public final class LavaFlowFrameStats {
         double samplersPerFrame = framesSince == 0 ? 0 : (retiredSamplers - retiredSamplersAtReport) / (double) framesSince;
         double texturesPerFrame = framesSince == 0 ? 0 : (retiredTextures - retiredTexturesAtReport) / (double) framesSince;
         String topViewLabels = topRetiredViewLabels();
+        // 必须在 updateReportBaselines() 之前取：那一调用把基线推平，之后算增量永远是 0。
+        long mapsSince = mapCalls - mapCallsAtReport;
         updateReportBaselines();
         double passMillisPerFrame = gpuSamplesSince == 0 ? 0
                 : (passGpuFrameMillis - passGpuFrameMillisAtReport) / gpuSamplesSince;
@@ -600,6 +609,10 @@ public final class LavaFlowFrameStats {
                 p99Millis, minMillis,
                 gpuSamplesSince == 0 ? "-" : String.format("%.2f", gpuMillisPerFrame),
                 outsideMillisPerFrame, passesPerFrame, passSplitsPerFrame));
+        if (mapsSince != 0) {
+            lines.add(String.format("[lavaflow:map] map 调用=%.1f 次/帧（本窗口 %d 次）",
+                    framesSince == 0 ? 0 : (double) mapsSince / framesSince, mapsSince));
+        }
         if (!passCounts.isEmpty()) {
             lines.add(passCountLine(framesSince));
             passCounts.clear();
