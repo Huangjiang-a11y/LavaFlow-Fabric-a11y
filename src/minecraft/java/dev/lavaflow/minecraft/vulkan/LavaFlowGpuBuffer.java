@@ -226,6 +226,7 @@ final class LavaFlowGpuBuffer implements GpuBuffer {
         ByteBuffer data = MemoryUtil.memByteBuffer(base + offset, (int) length);
         if (write) hostAuthoritative = true;
         liveViews++;
+        LavaFlowFrameStats.mapRecorded();
         return new GpuBufferSlice.MappedView(new GpuBufferSlice(this, offset, length), data,
                 new ViewRelease(this, write, offset, data));
     }
