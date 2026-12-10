@@ -2,12 +2,12 @@ package dev.lavaflow.minecraft;
 
 import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.systems.GpuDeviceBackend;
+import fun.qu_an.minecraft.asyncparticles.client.core.backend.VkCommands;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -86,11 +86,13 @@ class AsyncParticlesCompatTest {
     }
 
     @Test
-    void unsupportedVkCapsIsNullWhenAsyncParticlesIsNotInstalled() {
-        // 造不出那个类型时返回 null，而不是假装成功——那种情况下放行原方法、让它自己报错，
-        // 比用一个它的代码处理不了的值取消掉好。测试类路径上没有 AsyncParticles，所以走的正是这条路。
-        // 这个类会为此记一条 ERROR（"VkCommands 类找不到"），那是这条路径的**预期**行为，不是测试噪音。
-        assertNull(AsyncParticlesCompat.unsupportedVkCaps(new GpuDevice(backendDouble(), null)),
-                "AsyncParticles 不在类路径上，却造出了一个它的类型");
+    void unsupportedVkCapsReportsNoSupport() {
+        // AsyncParticles 现在是编译期依赖，测试类路径上也有它，所以这条测的是"造出来的东西真的报告不支持"。
+        // 以前这里断言的是"没装时返回 null"——那是反射方案下的退化路径，现在换成了直接 new，
+        // 退化路径不存在了：要么编译不过，要么拿到一个可用的 Unsupported。
+        Object caps = AsyncParticlesCompat.unsupportedVkCaps();
+        assertTrue(caps instanceof VkCommands, "返回的不是 VkCommands 实例: " + caps);
+        assertFalse(((VkCommands) caps).isSupported(),
+                "Unsupported 报告了支持 Vulkan 加速，AsyncParticles 会去走它的 GPU 路径");
     }
 }
