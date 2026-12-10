@@ -101,7 +101,8 @@ def main() -> int:
                   f"the stub and the mixin both need updating.")
             return 1
 
-    constants, methods = real_members(javap(jar, TARGET))
+    disassembly = javap(jar, TARGET)
+    constants, methods = real_members(disassembly)
     problems = []
 
     stub = stub_constants()
@@ -112,9 +113,14 @@ def main() -> int:
 
     if "chooseBackend" not in methods:
         problems.append("real class no longer has chooseBackend(); DrawBackendMixin targets it")
-    elif not any(d == "()Lnet/caffeinemc/mods/sodium/client/gpu/device/backend/DrawBackend;"
-                 for d in methods["chooseBackend"]):
-        problems.append(f"chooseBackend changed shape: {methods['chooseBackend']}")
+    else:
+        if not any(d == "()Lnet/caffeinemc/mods/sodium/client/gpu/device/backend/DrawBackend;"
+                   for d in methods["chooseBackend"]):
+            problems.append(f"chooseBackend changed shape: {methods['chooseBackend']}")
+        # The mixin handler is static, so the target must be static too; mixin rejects the pair
+        # otherwise, and only at runtime.
+        if not re.search(r"static [\w.$\[\]]+ chooseBackend\(", disassembly):
+            problems.append("chooseBackend is no longer static; DrawBackendMixin injects a static handler")
 
     referenced = set()
     for path in CONSUMERS:
