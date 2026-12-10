@@ -27,6 +27,14 @@ repositories {
             includeGroup("net.fabricmc")
         }
     }
+    // AsyncParticles is on no central repository, only on Modrinth's Maven. It is needed at compile
+    // time for the compatibility guard to name VkCommands.Unsupported as a type instead of reflecting
+    // on its name; see AsyncParticlesCompat.
+    maven("https://api.modrinth.com/maven") {
+        content {
+            includeGroup("maven.modrinth")
+        }
+    }
 }
 
 dependencies {
@@ -42,6 +50,13 @@ dependencies {
 
     minecraft("com.mojang:minecraft:${property("minecraft_version")}")
     implementation("net.fabricmc:fabric-loader:${property("loader_version")}")
+
+    // Optional at runtime, required at compile time: the guard in AsyncParticlesVulkanBackendMixin
+    // constructs VkCommands.Unsupported. compileOnly keeps it out of the jar, so nothing of
+    // AsyncParticles is redistributed; the tests get it at runtime because they load the class that
+    // mentions it.
+    compileOnly("maven.modrinth:asyncparticles:${property("asyncparticles_version")}")
+    testImplementation("maven.modrinth:asyncparticles:${property("asyncparticles_version")}")
 
     runtimeOnly("org.lwjgl:lwjgl::$lwjglNatives")
     runtimeOnly("org.lwjgl:lwjgl-sdl::$lwjglNatives")
