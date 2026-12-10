@@ -12,7 +12,9 @@ So the check is done against a real jar instead:
 
 Exit code is 0 when every referenced member exists with the expected shape, 1 otherwise.
 """
+import os
 import re
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -28,13 +30,27 @@ CONSUMERS = [
 ]
 
 
+def find_javap() -> str:
+    """Prefer the JDK the build uses.
+
+    On CI, /usr/bin/javap may belong to a stock JDK older than the one Minecraft needs, and javap
+    refuses class files newer than itself. JAVA_HOME is what setup-java points at, so it wins.
+    """
+    home = os.environ.get("JAVA_HOME")
+    if home:
+        candidate = Path(home) / "bin" / ("javap.exe" if os.name == "nt" else "javap")
+        if candidate.exists():
+            return str(candidate)
+    beside_python = Path(sys.executable).with_name("javap")
+    if beside_python.exists():
+        return str(beside_python)
+    return shutil.which("javap") or "javap"
+
+
 def javap(jar: Path, cls: str) -> str:
     """Disassemble one class out of the jar; -s prints descriptors, -p includes private members."""
-    javap = Path(sys.executable).with_name("javap")
-    if not javap.exists():
-        javap = Path("javap")
     proc = subprocess.run(
-        [str(javap), "-p", "-s", "-cp", str(jar), cls.replace("/", ".")],
+        [find_javap(), "-p", "-s", "-cp", str(jar), cls.replace("/", ".")],
         capture_output=True, text=True,
     )
     if proc.returncode != 0:
