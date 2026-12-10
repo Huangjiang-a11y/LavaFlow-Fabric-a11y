@@ -278,6 +278,10 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 layers.free();
             }
         } catch (RuntimeException unavailable) {
+            // 不存在是"列表里没有"，不是抛异常：这里抛出来说明枚举本身失败了（OOM、驱动错误、参数不对），
+            // 说成"这个层不存在"是个错误答案，而且不留下任何痕迹。
+            LOGGER.log(System.Logger.Level.WARNING,
+                    "Could not enumerate instance layers; treating the layer as absent", unavailable);
             return false;
         }
         return false;
@@ -300,6 +304,9 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 properties.free();
             }
         } catch (RuntimeException unavailable) {
+            LOGGER.log(System.Logger.Level.WARNING,
+                    "Could not enumerate instance extensions; treating the extension as absent",
+                    unavailable);
             return false;
         }
         return false;
