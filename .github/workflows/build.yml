@@ -137,6 +137,19 @@ jobs:
       # A mixin whose target drifted compiles fine and fails when the game starts, so it is checked against the
       # jar the build just resolved rather than left to the first run. Names and the static/instance form are
       # checked; mixins aimed at other mods are skipped by name.
+      # 构建通过不等于模组能被加载。fabric.mod.json 是构建期生成的，第一次替换版本号用的是
+      # expand()：Groovy 模板引擎把 description 里的 \n 转义解释成了真正的换行，写出的文件根本不是
+      # 合法 JSON。Gradle 没报错，workflow 是绿的，而启动器会拒绝读它。这条步骤之前，流水线里没有
+      # 任何人打开过产物里的那个文件。
+      - name: Check the produced mod json
+        run: |
+          jar=$(ls build/libs/*.jar | grep -v sources | head -1)
+          test -n "$jar" || { echo "::error::no mod jar in build/libs"; exit 1; }
+          expected=$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts | head -1)
+          test -n "$expected" || { echo "::error::no project version in build.gradle.kts"; exit 1; }
+          echo "checking $jar against project version $expected"
+          python3 tools/check_mod_json.py "$jar" "$expected"
+
       - name: Check that every Minecraft mixin target still resolves
         run: |
           # 缓存按版本分目录，26.2/26.3/26.4 会同时躺在里面，而 mixin 是对着工程声明的那个版本写的。
