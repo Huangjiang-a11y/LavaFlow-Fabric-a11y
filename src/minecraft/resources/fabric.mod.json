@@ -29,5 +29,8 @@
   },
   "recommends": {
     "sodium": ">=0.9.4"
+  },
+  "breaks": {
+    "vitrail": "*"
   }
 }
