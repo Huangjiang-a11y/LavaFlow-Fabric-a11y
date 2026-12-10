@@ -2,34 +2,30 @@ package dev.lavaflow.minecraft;
 
 import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
-
-import java.lang.reflect.Constructor;
+import fun.qu_an.minecraft.asyncparticles.client.core.backend.VkCommands;
 
 /**
  * Support code for {@code AsyncParticlesVulkanBackendMixin}.
  *
  * <p>Kept out of the mixin class on purpose: ordinary members of a {@code @Mixin} class are merged into
- * the target class, and the target here is a third-party mod's {@code Backends}. Only the injector itself
- * belongs there; everything else lives here, where it is also reachable from tests.
+ * the target class, and the target here is a third-party mod's {@code Backends}. Only the injector
+ * itself belongs there; everything else lives here, where it is also reachable from tests.
  *
- * <p>AsyncParticles is an optional dependency that is not on the compile classpath, so the one
- * AsyncParticles type needed at runtime ({@code VkCommands.Unsupported}) is located by name.
+ * <p>AsyncParticles is a {@code compileOnly} dependency ({@code maven.modrinth:asyncparticles}, version
+ * pinned in {@code gradle.properties}), so {@code VkCommands.Unsupported} is created as a type. The
+ * previous version reflected on {@code "fun.qu_an...VkCommands"}, enumerated its nested classes and
+ * searched for a no-arg constructor, because a string was the only way to reach a class that was not on
+ * the classpath. That bought nothing: the shape was pinned by a comment naming the version it had been
+ * checked against, and a mismatch surfaced as a log line at runtime instead of a build failure. Now
+ * either the nested class exists with an accessible constructor or the build stops.
  *
- * <p>Those names were once guesses. They have since been checked against AsyncParticles
- * 26.3.2.0-alpha.3: {@code VkCommands} is a public abstract class, {@code Unsupported} is a public nested
- * class of it with a public no-arg constructor, and the instance it produces reports
- * {@code isSupported() == false} with both capability flags false. The lookup below matches that shape
- * exactly.
- *
- * <p>They remain a third-party mod's internals and can change without notice. When they do, the ERROR
- * logs in this class name what broke and {@link #unsupportedVkCaps} returns {@code null} rather than
- * pretending to have worked.
+ * <p>The one risk this trades for is loading a class that is absent, and that is bounded by the only
+ * caller: {@link #unsupportedVkCaps()} is called from a {@code @Pseudo} mixin, which Mixin applies only
+ * when AsyncParticles is installed. Nothing in this class's signatures names an AsyncParticles type —
+ * the return is {@code Object}, because {@code CallbackInfoReturnable.setReturnValue} takes one anyway.
  */
 public final class AsyncParticlesCompat {
     private static final System.Logger LOGGER = System.getLogger("LavaFlow");
-
-    private static final String VK_COMMANDS =
-            "fun.qu_an.minecraft.asyncparticles.client.core.backend.VkCommands";
 
     private AsyncParticlesCompat() {}
 
@@ -44,16 +40,6 @@ public final class AsyncParticlesCompat {
         return LavaFlowDevices.backendOf(device) instanceof VulkanDevice;
     }
 
-    /**
-     * Builds an {@code VkCommands.Unsupported} instance for AsyncParticles to report "no Vulkan
-     * acceleration" with, or {@code null} if it cannot be built.
-     *
-     * <p>Located through the device's class loader rather than by direct reference, because AsyncParticles
-     * may not be installed at all. Its nested type and constructor are not part of any documented API, so
-     * the constructor is looked up rather than assumed, and every failure is reported: returning
-     * {@code null} here leaves AsyncParticles to perform the cast that crashes the game, which the caller
-     * must not do quietly.
-     */
     /**
      * Records that the guard is about to take effect.
      *
@@ -85,42 +71,14 @@ public final class AsyncParticlesCompat {
                 + "); answering unsupported, so particles stay on the CPU path";
     }
 
-    public static Object unsupportedVkCaps(GpuDevice device) {
-        Class<?> vkCommands;
-        try {
-            vkCommands = Class.forName(VK_COMMANDS, false,
-                    device == null ? null : device.getClass().getClassLoader());
-        } catch (ClassNotFoundException | LinkageError e) {
-            LOGGER.log(System.Logger.Level.ERROR, "AsyncParticles' VkCommands class was not found", e);
-            return null;
-        }
-        Class<?> nested = null;
-        try {
-            for (Class<?> candidate : vkCommands.getDeclaredClasses()) {
-                if ("Unsupported".equals(candidate.getSimpleName())) {
-                    nested = candidate;
-                    break;
-                }
-            }
-        } catch (LinkageError e) {
-            LOGGER.log(System.Logger.Level.ERROR, "Could not enumerate VkCommands' nested types", e);
-            return null;
-        }
-        if (nested == null) {
-            LOGGER.log(System.Logger.Level.ERROR, "VkCommands.Unsupported is missing");
-            return null;
-        }
-        for (Constructor<?> constructor : nested.getDeclaredConstructors()) {
-            if (constructor.getParameterCount() != 0) continue;
-            try {
-                if (!constructor.trySetAccessible()) continue;
-                return constructor.newInstance();
-            } catch (ReflectiveOperationException e) {
-                LOGGER.log(System.Logger.Level.ERROR, "Could not instantiate VkCommands.Unsupported", e);
-                return null;
-            }
-        }
-        LOGGER.log(System.Logger.Level.ERROR, "VkCommands.Unsupported has no accessible no-arg constructor");
-        return null;
+    /**
+     * Returns a {@code VkCommands} instance that reports no Vulkan acceleration.
+     *
+     * <p>AsyncParticles treats that as "this backend cannot do GPU particles" and stays on its CPU path,
+     * which is the outcome the guard exists to produce. {@code Unsupported} answers
+     * {@code isSupported() == false} with both capability flags false, so nothing else has to be set.
+     */
+    public static Object unsupportedVkCaps() {
+        return new VkCommands.Unsupported();
     }
 }
