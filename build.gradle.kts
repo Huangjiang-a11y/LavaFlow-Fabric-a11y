@@ -154,7 +154,7 @@ tasks.named<ProcessResources>(minecraft.processResourcesTaskName) {
     // filter 是纯字符串替换，不碰转义。
     inputs.property("modVersion", modVersion)
     filesMatching("fabric.mod.json") {
-        filter(org.gradle.api.Transformer<String, String> { line -> line.replace("\${version}", modVersion) })
+        filter(org.gradle.api.Transformer<String?, String> { line -> (line ?: "").replace("\${version}", modVersion) })
     }
 }
 
