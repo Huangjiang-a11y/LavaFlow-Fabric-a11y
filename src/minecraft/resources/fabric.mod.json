@@ -28,6 +28,6 @@
     "java": ">=25"
   },
   "recommends": {
-    "sodium": ">=0.9.1"
+    "sodium": ">=0.9.4"
   }
 }
