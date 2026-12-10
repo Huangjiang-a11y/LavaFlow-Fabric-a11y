@@ -17,14 +17,14 @@ import java.lang.reflect.Field;
  * {@code GpuDeviceBackendAccessor} 挂在 Sodium 的 mixin 配置里（插件门控），拿它回答一个与 Sodium 无关
  * 的问题会把两个模组绑在一起。
  *
- * <p>两条守卫（AsyncParticles、Vitrail）都要这个答案，所以只放一处。更要紧的是读不到时的行为必须一致：
+ * <p>AsyncParticles 的守卫要这个答案。更要紧的是读不到时的行为必须一致：
  * 记一条 WARNING。26.3 上的守卫正是因为把反射失败**静默**当成"不是 LavaFlow"，成了空操作，恰好放过它
  * 本来要拦的那个崩溃——静默的失败穿着成功的外衣。
  */
 public final class LavaFlowDevices {
     private static final System.Logger LOGGER = System.getLogger("LavaFlow");
 
-    /** 一次进程只吵一次：Vitrail 每个 tick 都会问，而字段名不会中途变回来。 */
+    /** 一次进程只吵一次：字段名不会中途变回来。 */
     private static boolean warned;
 
     private LavaFlowDevices() {}
@@ -63,13 +63,4 @@ public final class LavaFlowDevices {
         return backendOf(device) instanceof LavaFlowDevice;
     }
 
-    /**
-     * Minecraft 正在用来渲染的设备，还没有设备时返回 {@code null}。
-     *
-     * <p>{@code getDevice()} 在设备初始化之前抛 {@code IllegalStateException}，所以启动期（游戏还没挑
-     * 后端时）问不出话来。Vitrail 的守卫正是在那么早的时候问的，而它的答案决定一个包会不会被读。
-     */
-    public static GpuDevice currentDeviceOrNull() {
-        return RenderSystem.tryGetDevice();
-    }
 }

@@ -8,8 +8,7 @@
     "FramerateLimitMixin",
     "PreferredGraphicsApiMixin",
     "TextureAtlasMaxSizeDebugMixin",
-    "AsyncParticlesVulkanBackendMixin",
-    "VitrailBackendMixin"
+    "AsyncParticlesVulkanBackendMixin"
   ],
   "injectors": {
     "defaultRequire": 1
