@@ -30,6 +30,21 @@ jobs:
           distribution: temurin
           java-version: "25"
 
+      # Sodium is optional, but its draw-backend selector is compiled against a signature-only stub.
+      # A stub that drifts from the real jar does not fail the build: it fails inside a mixin at
+      # runtime, which is how a VkCommandBuffer field Sodium had already removed went unnoticed until
+      # the game was launched with Sodium installed. Sodium ships a build for each Minecraft release
+      # within hours, so this is compared on every push instead of by hand.
+      - name: Check Sodium stub against the real jar
+        run: |
+          MC=$(sed -n 's/^minecraft_version=//p' gradle.properties)
+          URL=$(curl -sSf "https://api.modrinth.com/v2/project/sodium/version?game_versions=%5B%22${MC}%22%5D&loaders=%5B%22fabric%22%5D" |
+            python3 -c 'import json,sys; v=[x for x in json.load(sys.stdin) if x["version_type"] in ("release","beta")]; v.sort(key=lambda x: x["date_published"]); print(v[-1]["files"][0]["url"] if v else "")')
+          if [ -z "$URL" ]; then echo "no Sodium build for ${MC} yet - skipping"; exit 0; fi
+          echo "checking against $URL"
+          curl -sSL -o /tmp/sodium-check.jar "$URL"
+          python3 tools/check_sodium_stub.py /tmp/sodium-check.jar
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
         with:
