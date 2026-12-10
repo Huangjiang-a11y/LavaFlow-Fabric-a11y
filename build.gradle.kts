@@ -135,8 +135,20 @@ val generateLavaFlowVersion by tasks.registering {
     }
 }
 
-tasks.named(minecraft.processResourcesTaskName) {
+val modVersion = project.version.toString()
+
+tasks.named<ProcessResources>(minecraft.processResourcesTaskName) {
     dependsOn(generateLavaFlowVersion)
+    // 模组版本只有一个来源：项目的 version。启动器读的是 fabric.mod.json 里这一行，它曾经被手写死，
+    // 两处走岔时游戏里显示的是一个不存在的版本，而构建照样通过（0.1.7-beta 那次就是这样）。
+    //
+    // 这里只替换 ${version} 这个字面量，**不要换成 expand()**：Groovy 的模板引擎会把 JSON 字符串里的
+    // \n 转义解释成真正的换行，产出的 fabric.mod.json 就不再是合法 JSON 了。
+    // filter 是纯字符串替换，不碰转义；形参类型是 Transformer<String?, String>，不是 <String, String>。
+    inputs.property("modVersion", modVersion)
+    filesMatching("fabric.mod.json") {
+        filter(org.gradle.api.Transformer<String?, String> { line -> (line ?: "").replace("\${version}", modVersion) })
+    }
 }
 
 configurations[minecraft.implementationConfigurationName].extendsFrom(configurations.implementation.get())
