@@ -2,8 +2,8 @@ package dev.lavaflow.minecraft;
 
 import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.vulkan.VulkanDevice;
+import fun.qu_an.minecraft.asyncparticles.client.core.backend.VkCommands;
 
-import java.lang.reflect.Constructor;
 
 /**
  * {@code AsyncParticlesVulkanBackendMixin} 的支持代码。
@@ -29,9 +29,6 @@ import java.lang.reflect.Constructor;
  */
 public final class AsyncParticlesCompat {
     private static final System.Logger LOGGER = System.getLogger("LavaFlow");
-
-    private static final String VK_COMMANDS =
-            "fun.qu_an.minecraft.asyncparticles.client.core.backend.VkCommands";
 
     private AsyncParticlesCompat() {}
 
@@ -71,51 +68,20 @@ public final class AsyncParticlesCompat {
                 + (device == null ? "null device" : device.getClass().getSimpleName())
                 + "); answering unsupported, so particles stay on the CPU path";
     }
-
     /**
-     * 造一个 {@code VkCommands.Unsupported} 给 AsyncParticles，让它报告"没有 Vulkan 加速"；造不出来返回
-     * {@code null}。
+     * 返回一个报告"没有 Vulkan 加速"的 {@code VkCommands} 实例。
      *
-     * <p>通过设备的类加载器按名字定位，而不是直接引用：AsyncParticles 可能压根没装。它的嵌套类型与构造
-     * 都不属于任何有文档的 API，所以构造是**查**出来的而不是假定的，并且每一次失败都被报告：这里返回
-     * {@code null} 意味着 AsyncParticles 将继续执行那句会拖垮游戏的强转，调用方不能悄悄吞掉。
+     * <p>AsyncParticles 拿到它就会退到 CPU 粒子路径，正是这条守卫要的结果。{@code Unsupported} 的
+     * {@code isSupported()} 为 false、两个能力位都为 false，不需要额外设置。
+     *
+     * <p>这里以前是按类名字符串反射找的：{@code Class.forName}、枚举嵌套类、再找无参构造。那套东西换不来
+     * 任何好处——形状只靠一行注释固定着，对方改了名字构建照样通过，只在运行时留一条 ERROR。现在
+     * AsyncParticles 是 compileOnly 依赖（坐标在 gradle.properties），直接 new；名字变了就编译失败。
+     *
+     * <p>代价是类缺失时加载会炸，而这里由唯一调用方兜住：调用它的 mixin 是 {@code @Pseudo}，只有
+     * AsyncParticles 装了才会被应用；返回类型是 {@code Object}，本类签名里不出现任何 AsyncParticles 类型。
      */
-    public static Object unsupportedVkCaps(GpuDevice device) {
-        Class<?> vkCommands;
-        try {
-            vkCommands = Class.forName(VK_COMMANDS, false,
-                    device == null ? null : device.getClass().getClassLoader());
-        } catch (ClassNotFoundException | LinkageError e) {
-            LOGGER.log(System.Logger.Level.ERROR, "AsyncParticles 的 VkCommands 类找不到", e);
-            return null;
-        }
-        Class<?> nested = null;
-        try {
-            for (Class<?> candidate : vkCommands.getDeclaredClasses()) {
-                if ("Unsupported".equals(candidate.getSimpleName())) {
-                    nested = candidate;
-                    break;
-                }
-            }
-        } catch (LinkageError e) {
-            LOGGER.log(System.Logger.Level.ERROR, "无法枚举 VkCommands 的嵌套类型", e);
-            return null;
-        }
-        if (nested == null) {
-            LOGGER.log(System.Logger.Level.ERROR, "VkCommands.Unsupported 不在了");
-            return null;
-        }
-        for (Constructor<?> constructor : nested.getDeclaredConstructors()) {
-            if (constructor.getParameterCount() != 0) continue;
-            try {
-                if (!constructor.trySetAccessible()) continue;
-                return constructor.newInstance();
-            } catch (ReflectiveOperationException e) {
-                LOGGER.log(System.Logger.Level.ERROR, "VkCommands.Unsupported 构造失败", e);
-                return null;
-            }
-        }
-        LOGGER.log(System.Logger.Level.ERROR, "VkCommands.Unsupported 没有可访问的无参构造");
-        return null;
+    public static Object unsupportedVkCaps() {
+        return new VkCommands.Unsupported();
     }
 }

@@ -46,13 +46,7 @@ public abstract class AsyncParticlesVulkanBackendMixin {
         if (AsyncParticlesCompat.isMojangVulkanDevice(device)) {
             return; // real Mojang Vulkan device: the original detection logic is correct
         }
-        Object unsupported = AsyncParticlesCompat.unsupportedVkCaps(device);
-        if (unsupported == null) {
-            // Reported by the helper; falling through here means AsyncParticles will cast and crash, which
-            // is better than cancelling with a value its code cannot handle.
-            return;
-        }
         AsyncParticlesCompat.reportGuardFired(device);
-        cir.setReturnValue(unsupported);
+        cir.setReturnValue(AsyncParticlesCompat.unsupportedVkCaps());
     }
 }

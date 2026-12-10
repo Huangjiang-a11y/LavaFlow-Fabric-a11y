@@ -27,6 +27,13 @@ repositories {
             includeGroup("net.fabricmc")
         }
     }
+    // AsyncParticles 只发布在 Modrinth 的 Maven 上，编译期需要它，守卫才能把 VkCommands.Unsupported
+    // 当作类型用而不是按名字反射。
+    maven("https://api.modrinth.com/maven") {
+        content {
+            includeGroup("maven.modrinth")
+        }
+    }
 }
 
 dependencies {
@@ -41,6 +48,11 @@ dependencies {
 
     minecraft("com.mojang:minecraft:${property("minecraft_version")}")
     implementation("net.fabricmc:fabric-loader:${property("loader_version")}")
+
+    // 运行时可选、编译期必需。compileOnly 保证 AsyncParticles 不会被打进我们的 jar；测试源集需要它
+    // 才能加载提到这个类型的类。
+    compileOnly("maven.modrinth:asyncparticles:${property("asyncparticles_version")}")
+    testImplementation("maven.modrinth:asyncparticles:${property("asyncparticles_version")}")
 
     runtimeOnly("org.lwjgl:lwjgl::$lwjglNatives")
     runtimeOnly("org.lwjgl:lwjgl-glfw::$lwjglNatives")
