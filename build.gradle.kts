@@ -142,8 +142,14 @@ val generateLavaFlowVersion by tasks.registering {
     }
 }
 
-tasks.named(minecraft.processResourcesTaskName) {
+tasks.named<ProcessResources>(minecraft.processResourcesTaskName) {
     dependsOn(generateLavaFlowVersion)
+    // 模组版本只有一个来源：项目的 version。启动器读的是 fabric.mod.json 里这一行，它曾经被手写死；
+    // 两处走岔时游戏里显示的是一个不存在的版本，而构建照样通过（0.1.7-beta 那次就是这样）。
+    inputs.property("version", project.version)
+    filesMatching("fabric.mod.json") {
+        expand("version" to project.version)
+    }
 }
 
 configurations[minecraft.implementationConfigurationName].extendsFrom(configurations.implementation.get())

@@ -289,6 +289,12 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 layers.free();
             }
         } catch (RuntimeException unavailable) {
+            // Absence is an empty list, not an exception: an exception here is the enumeration
+            // itself failing (out of memory, a driver error, a bad argument) and saying the layer is
+            // absent would be a wrong answer that leaves no trace. Logged so the two can be told
+            // apart in a device log.
+            LOGGER.log(System.Logger.Level.WARNING,
+                    "Could not enumerate instance layers; treating the layer as absent", unavailable);
             return false;
         }
         return false;
@@ -311,6 +317,9 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 properties.free();
             }
         } catch (RuntimeException unavailable) {
+            LOGGER.log(System.Logger.Level.WARNING,
+                    "Could not enumerate instance extensions; treating the extension as absent",
+                    unavailable);
             return false;
         }
         return false;

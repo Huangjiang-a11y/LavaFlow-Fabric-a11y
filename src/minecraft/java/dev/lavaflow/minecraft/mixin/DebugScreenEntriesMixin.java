@@ -2,6 +2,7 @@ package dev.lavaflow.minecraft.mixin;
 
 import dev.lavaflow.minecraft.LavaFlowBufferDebugEntry;
 import dev.lavaflow.minecraft.LavaFlowGpuDebugEntry;
+import dev.lavaflow.minecraft.vulkan.LavaFlowDevice;
 import net.minecraft.client.core.registries.ClientRegistries;
 import net.minecraft.client.gui.components.debug.DebugScreenEntries;
 import net.minecraft.client.gui.components.debug.DebugScreenEntry;
@@ -32,10 +33,16 @@ abstract class DebugScreenEntriesMixin {
     @Inject(method = "bootstrap", at = @At("TAIL"))
     private static void lavaflow$registerEntry(WritableRegistry<DebugScreenEntry> registry,
                                                CallbackInfo callback) {
-        ResourceKey<DebugScreenEntry> bufferKey = ResourceKey.create(ClientRegistries.DEBUG_SCREEN_ENTRY,
-                LavaFlowBufferDebugEntry.ID);
-        if (!registry.containsKey(bufferKey)) {
-            Registry.register(registry, bufferKey, new LavaFlowBufferDebugEntry());
+        // Only when the flag is on. The entry renders nothing without it (display() returns on its
+        // first line), so registering it unconditionally would put an option in the debug list that
+        // shows a blank line -- the same thing the 26.3 registration code avoided by checking the
+        // flag before registering.
+        if (LavaFlowDevice.DEBUG_BUFFERS) {
+            ResourceKey<DebugScreenEntry> bufferKey = ResourceKey.create(ClientRegistries.DEBUG_SCREEN_ENTRY,
+                    LavaFlowBufferDebugEntry.ID);
+            if (!registry.containsKey(bufferKey)) {
+                Registry.register(registry, bufferKey, new LavaFlowBufferDebugEntry());
+            }
         }
         ResourceKey<DebugScreenEntry> key = ResourceKey.create(ClientRegistries.DEBUG_SCREEN_ENTRY,
                 LavaFlowGpuDebugEntry.ID);
