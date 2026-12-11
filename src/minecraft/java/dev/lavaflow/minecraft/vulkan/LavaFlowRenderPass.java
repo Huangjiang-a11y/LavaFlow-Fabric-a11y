@@ -313,7 +313,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         if (colorViews == null) return false;
         for (LavaFlowGpuTextureView view : colorViews) {
             if (view == null || view.texture().isClosed()) continue;
-            String label = view.texture().label();
+            String label = view.texture().getLabel();
             if (label != null && label.toLowerCase(java.util.Locale.ROOT).contains("atlas")) return true;
         }
         return false;
