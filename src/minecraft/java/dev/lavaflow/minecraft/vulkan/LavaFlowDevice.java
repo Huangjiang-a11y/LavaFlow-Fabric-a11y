@@ -76,6 +76,11 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
         int maxIndirectDraws = context.multiDrawIndirect()
                 ? Math.max(1, limits.maxDrawIndirectCount())
                 : Integer.MAX_VALUE;
+        // 证据行：multiDrawIndirect 报 false 时并排打出设备自报的 limits.maxDrawIndirectCount。大于 1
+        // 说明硬件层面允许一个间接命令带多条，只是驱动没把 feature 报成 true。
+        LOGGER.log(System.Logger.Level.INFO,
+                "LavaFlow multiDrawIndirect feature={0}, raw limits.maxDrawIndirectCount={1}",
+                context.multiDrawIndirect(), limits.maxDrawIndirectCount());
         DeviceLimits blazeLimits = new DeviceLimits(maxAnisotropy, (int)limits.minUniformBufferOffsetAlignment(),
                 maxTex, maxMemoryAllocationSize, maxInterleavedDraws,
                 limits.maxColorAttachments(), maxIndirectDraws);

@@ -291,8 +291,11 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         // 写入型通道（贴图动画/光照）把一张图写完就结束，附件停在 COLOR_ATTACHMENT；下一份
         // 地形/实体通道采样同一张图时布局对不上，只能中途拆通道（Mali 上是一整屏 tile 的
         // 存回+LOAD）。此时通道已逻辑关闭，直接把写过的附件落回 SAMPLED。
+        // 判据后来扩了一条：附件名字里含 atlas 也算。原判据只看通道名前缀，漏掉了往图集里画的
+        // 离屏通道——真机每帧稳定一次 [split] ... -> UI items atlas (want=5)，拆一次 0.67 ms。
         if (SAMPLED_HANDOFF && !encoder.renderPassOpen() && colorViews != null
-                && (passLabel().startsWith("Animate") || passLabel().startsWith("Update light"))) {
+                && (passLabel().startsWith("Animate") || passLabel().startsWith("Update light")
+                || writesSharedAtlas())) {
             int want = LavaFlowVk.sampledLayout();
             for (LavaFlowGpuTextureView view : colorViews) {
                 if (view != null && !view.texture().isClosed() && view.texture().layout() != want) {
@@ -300,6 +303,20 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                 }
             }
         }
+    }
+
+    /**
+     * 本通道是否把某张 atlas 当颜色附件写。图集跨通道共享：这一份写完，下一份就要采样它，所以结束时
+     * 必须交回采样布局，否则下游只能拆通道来转。
+     */
+    private boolean writesSharedAtlas() {
+        if (colorViews == null) return false;
+        for (LavaFlowGpuTextureView view : colorViews) {
+            if (view == null || view.texture().isClosed()) continue;
+            String label = view.texture().label();
+            if (label != null && label.toLowerCase(java.util.Locale.ROOT).contains("atlas")) return true;
+        }
+        return false;
     }
 
     /** The frontend's name for this pass, used as the key of the per-pass GPU breakdown. */
