@@ -52,6 +52,7 @@ LavaFlow 是 Minecraft Blaze3D API 的实验性 Vulkan 1.1 图形后端。它用
 | 图形 API | Vulkan 1.1 |
 | 桌面 smoke 渲染器 | Java 21 字节码 |
 | Vitrail Shaders | 不兼容：`breaks` 声明，装了它加载器直接拒绝启动（见"Vitrail 兼容性"） |
+| Iris Shaders | 不兼容（1.12.4 起含 Vulkan 路径的版本同样如此）：`breaks` 声明 |
 
 后端为不具备以下能力的 Vulkan 1.1 设备提供兼容路径：dynamic rendering、synchronization2、push descriptors、multi-draw indirect、非 solid fill mode、顶点属性除数。桌面端与 ARM64 Android 设备均在范围内。实际驱动行为与性能因 GPU 而异。
 
@@ -308,6 +309,7 @@ AsyncParticles 在 `Backends` 的静态初始化器里按后端名分支：名�
 - **GPU 粒子加速不可用的原因是结构性的**：与版本或扩展能力无关——需要的不是一个裸 `VkDevice`，而是一整套 Mojang 后端对象。即使设备支持 Vulkan 1.4 与全部可选扩展，该路径同样走不通。详见上文。
 - **`TextureAtlasMaxSizeDebugMixin` 是诊断兼 workaround**：它在 `TextureAtlas.maxSupportedTextureSize()` 返回时记录原始值、并用反射探测 `GpuDevice` 实际暴露的方法；当该值 **≤ 0** 时改写为 8192。26.3 上的对应 mixin（`TextureAtlasMaxSizeFallbackMixin`）仅在该情形下介入并记一条 WARN，本分支则每次调用都会记录 INFO。底层限制传递修好后可以去掉那次 `setReturnValue`。
 - **`FramerateLimitMixin` 与 `FrameStatsMixin` 属于诊断代码**：由系统属性门控（`lavaflow.unlockFramerate`、`lavaflow.frameStats`），默认不生效。
+- **Iris Shaders 声明为不兼容（`breaks`）**：Iris 1.12.4 起带了 Vulkan 路径，但它写的是 Mojang 后端的具体类：`Iris.initializeRenderBackend` 第一件事就是把 `RenderSystem` 的设备投射成 `com.mojang.renderpearl.backend.vulkan.VulkanDevice`。LavaFlow 提供的是 `dev.lavaflow.minecraft.vulkan.LavaFlowDevice`，投射当场 `ClassCastException`，游戏在初始化阶段直接退出（实测 2026-12-12，iris 1.12.4+mc26.4，`ClassCastException: class dev.lavaflow.minecraft.vulkan.LavaFlowDevice cannot be cast to class com.mojang.renderpearl.backend.vulkan.VulkanDevice` @ `Iris.java:680`）。这与 Vitrail 是同一类问题：光影引擎要的是后端内部对象，不是 `GpuDeviceBackend` 门面。Iris 1.11.x 及更早只支持 OpenGL，同样跑不到这条后端上，所以 `breaks` 声明为 `*` 覆盖全部版本。要修复只能由 Iris 侧把硬投射换成接口判断——在我们这侧无法兼容。着色器请走 Vitrail（在游戏自己的 Vulkan 后端上，与 LavaFlow 互斥）或等待 Iris 提供后端抽象。
 
 ## 后续可做
 
