@@ -1625,18 +1625,9 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             LavaFlowFrameStats.indirectSplit(count);
             return;
         }
-        // 展开时顺带合并首尾相接的记录。判据只有一条：前一条的 firstIndex + indexCount 正好等于后一条的
-        // firstIndex，且 vertexOffset / instanceCount / firstInstance 全部相同。满足时两段索引在缓冲里
-        // 是连续的一段，画一次与画两次完全等价——几何不变，只是少一条命令。
-        //
-        // 为什么值得做：这台设备 limits.maxDrawIndirectCount=1，没有多绘制间接可用，条数只能靠这里压。
-        // 半透明地形尤其如此：冰/水/玻璃按距离分段，同段里面往往就是连续的。
-        int pendingIndexCount = 0;
-        int pendingInstances = 0;
-        int pendingFirstIndex = 0;
-        int pendingVertexOffset = 0;
-        int pendingFirstInstance = 0;
-        boolean pending = false;
+        // 试过在这里合并首尾相接的记录（前一条 firstIndex+indexCount == 后一条 firstIndex 且
+        // vertexOffset/instanceCount/firstInstance 相同），真机实测 m=0.0：Sodium 的批里记录从不相邻，
+        // 一次都没合上。已删除，不再重复这个尝试——省下的是理论上的，实测为零。
         for (int draw = 0; draw < count; draw++) {
             long command = base + (long) draw * VkDrawIndexedIndirectCommand.SIZEOF;
             int indexCount = MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.INDEXCOUNT);
@@ -1645,31 +1636,10 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                 LavaFlowFrameStats.indirectSkipped(1);
                 continue;
             }
-            int firstIndex = MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.FIRSTINDEX);
-            int vertexOffset = MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.VERTEXOFFSET);
-            int firstInstance = MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.FIRSTINSTANCE);
-            if (pending && instances == pendingInstances && vertexOffset == pendingVertexOffset
-                    && firstInstance == pendingFirstInstance
-                    && pendingFirstIndex + pendingIndexCount == firstIndex) {
-                pendingIndexCount += indexCount;
-                LavaFlowFrameStats.indirectMerged(1);
-                continue;
-            }
-            if (pending) {
-                vkCmdDrawIndexed(commandBuffer, pendingIndexCount, pendingInstances, pendingFirstIndex,
-                        pendingVertexOffset, pendingFirstInstance);
-                LavaFlowFrameStats.indirectExpanded(1);
-            }
-            pendingIndexCount = indexCount;
-            pendingInstances = instances;
-            pendingFirstIndex = firstIndex;
-            pendingVertexOffset = vertexOffset;
-            pendingFirstInstance = firstInstance;
-            pending = true;
-        }
-        if (pending) {
-            vkCmdDrawIndexed(commandBuffer, pendingIndexCount, pendingInstances, pendingFirstIndex,
-                    pendingVertexOffset, pendingFirstInstance);
+            vkCmdDrawIndexed(commandBuffer, indexCount, instances,
+                    MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.FIRSTINDEX),
+                    MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.VERTEXOFFSET),
+                    MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.FIRSTINSTANCE));
             LavaFlowFrameStats.indirectExpanded(1);
         }
     }
