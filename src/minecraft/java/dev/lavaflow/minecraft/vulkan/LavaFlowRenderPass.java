@@ -68,7 +68,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
      * 通道内的屏障只许命名图形阶段，唯一合法解法是拆通道——这台设备拆一次 0.67 ms，每批拆一次就把
      * 收益赔光。映射块属于本提交槽位，写入发生在提交之前，按主机写入的可见性保证无需屏障。
      */
-    private static final boolean PACK_MULTIDRAW = !Boolean.getBoolean("lavaflow.noPackMultiDraw");
+    private static final boolean PACK_MULTIDRAW = Boolean.getBoolean("lavaflow.packMultiDraw");
     /** 打包参数用的直接内存，按需增长后复用。 */
     private ByteBuffer packedCommands = MemoryUtil.memAlloc(4096);
 
@@ -705,7 +705,9 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         if (drawCount <= 0) return;
         pushDescriptors();
         VkCommandBuffer commandBuffer = encoder.commandBuffer();
-        if (PACK_MULTIDRAW && drawCount > 1 && instanceCount > 0) {
+        // 只有设备真的启用了 multiDrawIndirect 才打包：未启用时 count>1 的 vkCmdDrawIndexedIndirect
+        // 按规范非法（drawCount 必须为 1），驱动"照做"是运气不是保证。Mali-G76 上报的就是 false。
+        if (PACK_MULTIDRAW && drawCount > 1 && instanceCount > 0 && context.multiDrawIndirect()) {
             packAndDrawIndirect(commandBuffer, indexInfo, instanceCount, firstInstance, drawCount);
             return;
         }
