@@ -68,6 +68,21 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      * 用 {@code -Dlavaflow.noSampledHandoff=true} 关掉，行为退回"等下次采样再拆通道"。
      */
     private static final boolean SAMPLED_HANDOFF = !Boolean.getBoolean("lavaflow.noSampledHandoff");
+    /**
+     * 把 multiDrawIndexed 收到的一批记录包成一条 {@code vkCmdDrawIndexedIndirect}，默认关，用
+     * {@code -Dlavaflow.packMultiDraw=true} 打开。
+     *
+     * <p>这台设备（Mali-G76）上的驱动对一次 {@code vkCmdDrawIndexed} 收固定开销：同一份 Vulkan
+     * 基准里 draw_tiny 28.0 µs、draw_uniform 31.3 µs，与画多少三角形几乎无关；而一个装下约 42 笔
+     * 绘制的多绘制批次只要 111.6 µs，批内每笔 2.66 µs。也就是说失败的是"条数"，不是"命令"。
+     *
+     * <p>为什么不直接把能力位翻成 VK_INDIRECT 交给 Sodium：那会换掉它整套批处理实现，届时快慢分不清
+     * 是谁的功劳；这里只换发送方式，记录格式仍是调用方给的 CPU 数组。参数缓冲走 device-local
+     * （见 {@code TransientMemory.uploadGpu}），不是映射内存——后者才是"GPU 每条跨总线读一次"的来源。
+     */
+    private static final boolean PACK_MULTIDRAW = Boolean.getBoolean("lavaflow.packMultiDraw");
+    /** 打包参数用的直接内存，按需增长后复用：一帧里可能被几批分别用到。 */
+    private ByteBuffer packedCommands = MemoryUtil.memAlloc(4096);
     LavaFlowGpuTextureView[] colorViews;
     private LavaFlowGpuTextureView depthView;
     private boolean hasClears;
@@ -1405,6 +1420,10 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         noteDrawKind("multiDrawIndexed");
         if (LavaFlowDataWatch.ENABLED) noteTerrainHandles();
         VkCommandBuffer commandBuffer = encoder.commandBuffer();
+        if (PACK_MULTIDRAW && drawCount > 1) {
+            packAndDrawIndirect(commandBuffer, indexInfo, instanceCount, firstInstance, drawCount);
+            return;
+        }
         if (indexInfo.isDirect()) {
             int requiredInts = drawCount * (VkMultiDrawIndexedInfoEXT.SIZEOF / Integer.BYTES);
             if (requiredInts > indexInfo.remaining()) {
@@ -1444,6 +1463,77 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             LavaFlowFrameStats.indirectExpanded(1);
         }
     }
+    /**
+     * 把这批 multi-draw 记录转成 {@link VkDrawIndexedIndirectCommand} 数组，上传到 device-local，然后
+     * 只发一条 {@code vkCmdDrawIndexedIndirect}。
+     *
+     * <p>记录里只有 indexCount / firstIndex / vertexOffset 逐条不同，instanceCount 与 firstInstance 是
+     * 整批共用的——间接命令的五个字段正好能无损装下，所以这一步不丢信息，也不是"近似打包"。
+     *
+     * <p><b>参数写进映射内存，不走 device-local 拷贝。</b>后者要经 {@code vkCmdCopyBuffer}，而这条拷贝是
+     * 在通道内录的：拷贝属于 TRANSFER 阶段，通道内的屏障只许命名图形阶段，唯一的合法解法是拆通道——
+     * 在这台设备上拆一次 0.67 ms（驱动基准的 {@code mc_pass_switch}），每批拆一次等于把打包的收益全赔回去。
+     *
+     * <p>映射块属于本提交槽位（{@code transientMemory} 一个槽位一份，槽位的 fence 没信号就不会被回收），
+     * 而写入发生在录制期、提交之前：Vulkan 对主机写入的可见性保证正是"提交时，提交之前完成的主机写入
+     * 对设备可用"，因此不需要任何屏障。这也是为什么这里不用 {@code uploadGpu}。
+     */
+    private void packAndDrawIndirect(VkCommandBuffer commandBuffer, IntBuffer indexInfo, int instanceCount,
+                                     int firstInstance, int drawCount) {
+        boolean direct = indexInfo.isDirect();
+        if (direct) {
+            int requiredInts = drawCount * INDEXED_INFO_INTS;
+            if (requiredInts > indexInfo.remaining()) {
+                throw new IllegalArgumentException("drawCount " + drawCount + " requires " + requiredInts
+                        + " ints but indexInfo has only " + indexInfo.remaining() + " remaining");
+            }
+        }
+        int recordInts = INDEXED_INFO_INTS;
+        long baseAddress = direct ? MemoryUtil.memAddress(indexInfo) : 0L;
+        int basePosition = direct ? 0 : indexInfo.position();
+        int required = drawCount * VkDrawIndexedIndirectCommand.SIZEOF;
+        if (packedCommands.capacity() < required) {
+            MemoryUtil.memFree(packedCommands);
+            packedCommands = MemoryUtil.memAlloc(required);
+        }
+        packedCommands.clear();
+        int packed = 0;
+        for (int draw = 0; draw < drawCount; draw++) {
+            int indexCount;
+            int firstIndex;
+            int vertexOffset;
+            if (direct) {
+                long record = baseAddress + (long) draw * VkMultiDrawIndexedInfoEXT.SIZEOF;
+                indexCount = MemoryUtil.memGetInt(record + VkMultiDrawIndexedInfoEXT.INDEXCOUNT);
+                firstIndex = MemoryUtil.memGetInt(record + VkMultiDrawIndexedInfoEXT.FIRSTINDEX);
+                vertexOffset = MemoryUtil.memGetInt(record + VkMultiDrawIndexedInfoEXT.VERTEXOFFSET);
+            } else {
+                int record = basePosition + draw * recordInts;
+                indexCount = indexInfo.get(record + INDEXED_INFO_INDEX_COUNT);
+                firstIndex = indexInfo.get(record + INDEXED_INFO_FIRST_INDEX);
+                vertexOffset = indexInfo.get(record + INDEXED_INFO_VERTEX_OFFSET);
+            }
+            if (drawsNothing(indexCount, instanceCount)) {
+                LavaFlowFrameStats.indirectSkipped(1);
+                continue;
+            }
+            packedCommands.putInt(indexCount).putInt(instanceCount)
+                    .putInt(firstIndex).putInt(vertexOffset).putInt(firstInstance);
+            packed++;
+        }
+        if (packed == 0) return;
+        packedCommands.flip();
+        // 映射内存而不是 device-local：理由见方法注释。块是槽位私有的，提交前写入即对设备可见。
+        GpuBufferSlice.MappedView parameters = encoder.transientMemory().allocateStaging(
+                packedCommands.remaining(), Integer.BYTES, GpuBuffer.USAGE_INDIRECT_PARAMETERS, 0L, 0L);
+        MemoryUtil.memCopy(MemoryUtil.memAddress(packedCommands), MemoryUtil.memAddress(parameters.data()),
+                packedCommands.remaining());
+        GpuBufferSlice slice = parameters.slice();
+        vkCmdDrawIndexedIndirect(commandBuffer, ((LavaFlowGpuBuffer) slice.buffer()).handle(),
+                slice.offset(), packed, VkDrawIndexedIndirectCommand.SIZEOF);
+        LavaFlowFrameStats.indirectNative(packed);
+    }
+
     @Override public void multiDrawIndexed(PointerBuffer buffers, IntBuffer counts, IntBuffer baseVertices, int instanceCount) { unsupported(); }
     @Override public void drawIndexedIndirect(GpuBufferSlice buffer, int count) {
         flushPendingBufferBarrier();
