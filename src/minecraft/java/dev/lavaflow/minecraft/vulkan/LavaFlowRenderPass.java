@@ -69,8 +69,11 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      */
     private static final boolean SAMPLED_HANDOFF = !Boolean.getBoolean("lavaflow.noSampledHandoff");
     /**
-     * 把 multiDrawIndexed 收到的一批记录包成一条 {@code vkCmdDrawIndexedIndirect}，默认关，用
-     * {@code -Dlavaflow.packMultiDraw=true} 打开。
+     * 把 multiDrawIndexed 收到的一批记录包成一条 {@code vkCmdDrawIndexedIndirect}。默认开，
+     * {@code -Dlavaflow.noPackMultiDraw=true} 退回逐条展开。
+     *
+     * <p>真机实测（Mali-G76，密集地形，同一位置同一朝向）：逐条 133 fps → 打包 140 fps。条数越多差距
+     * 越大，因为省下的是每条命令的固定开销，而不是每个像素的工作量。
      *
      * <p>这台设备（Mali-G76）上的驱动对一次 {@code vkCmdDrawIndexed} 收固定开销：同一份 Vulkan
      * 基准里 draw_tiny 28.0 µs、draw_uniform 31.3 µs，与画多少三角形几乎无关；而一个装下约 42 笔
@@ -80,7 +83,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      * 是谁的功劳；这里只换发送方式，记录格式仍是调用方给的 CPU 数组。参数缓冲走 device-local
      * （见 {@code TransientMemory.uploadGpu}），不是映射内存——后者才是"GPU 每条跨总线读一次"的来源。
      */
-    private static final boolean PACK_MULTIDRAW = Boolean.getBoolean("lavaflow.packMultiDraw");
+    private static final boolean PACK_MULTIDRAW = !Boolean.getBoolean("lavaflow.noPackMultiDraw");
     /** 打包参数用的直接内存，按需增长后复用：一帧里可能被几批分别用到。 */
     private ByteBuffer packedCommands = MemoryUtil.memAlloc(4096);
     LavaFlowGpuTextureView[] colorViews;
