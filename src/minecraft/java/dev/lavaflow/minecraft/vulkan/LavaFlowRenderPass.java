@@ -81,6 +81,16 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      * （见 {@code TransientMemory.uploadGpu}），不是映射内存——后者才是"GPU 每条跨总线读一次"的来源。
      */
     private static final boolean PACK_MULTIDRAW = Boolean.getBoolean("lavaflow.packMultiDraw");
+    /**
+     * 实验开关：跳过多绘制间接的特性检查，强行按"一个间接命令带多条"下发。
+     *
+     * <p>存在的理由是这台设备（Mali-G76，驱动 19.0.0）把 {@code multiDrawIndirect} 报成 false，
+     * 而 Mali 驱动历史上就有少报特性的记录。按规范，未启用该特性时 {@code drawCount} 必须为 1，
+     * 所以这条路径不能默认开；但它能不能"实际工作"是个可以实测的问题：正确则地形完整，不正确则
+     * 每一批只画出第一条记录的三角形，缺块非常明显。用 {@code -Dlavaflow.assumeMultiDraw=true}
+     * 打开，配合 {@code -Dlavaflow.packMultiDraw=true}。
+     */
+    private static final boolean ASSUME_MULTIDRAW = Boolean.getBoolean("lavaflow.assumeMultiDraw");
     /** 打包参数用的直接内存，按需增长后复用：一帧里可能被几批分别用到。 */
     private ByteBuffer packedCommands = MemoryUtil.memAlloc(4096);
     LavaFlowGpuTextureView[] colorViews;
@@ -1445,7 +1455,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         // 只有设备真的启用了 multiDrawIndirect 才打包：未启用时 count>1 的 vkCmdDrawIndexedIndirect
         // 按规范非法（drawCount 必须为 1），驱动"照做"是运气不是保证。Mali-G76 上报的就是 false，
         // 见真机日志 "device core features: multiDrawIndirect=false"。
-        if (PACK_MULTIDRAW && drawCount > 1 && context.multiDrawIndirect()) {
+        if (PACK_MULTIDRAW && drawCount > 1 && (context.multiDrawIndirect() || ASSUME_MULTIDRAW)) {
             packAndDrawIndirect(commandBuffer, indexInfo, instanceCount, firstInstance, drawCount);
             return;
         }

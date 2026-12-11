@@ -97,6 +97,12 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
         int maxIndirectDraws = context.multiDrawIndirect()
                 ? Math.max(1, limits.maxDrawIndirectCount())
                 : Integer.MAX_VALUE;
+        // 这一行是给"驱动少报 feature"这件事留的证据：multiDrawIndirect 报 false 时我们并排打出设备
+        // 自报的 limits.maxDrawIndirectCount。它大于 1 说明硬件层面允许一个间接命令带多条，只是驱动
+        // 没把那个 feature 报成 true——两者不一致时，能不能用就是实测问题了，不是推断问题。
+        LOGGER.log(System.Logger.Level.INFO,
+                "LavaFlow multiDrawIndirect feature={0}, raw limits.maxDrawIndirectCount={1}",
+                context.multiDrawIndirect(), limits.maxDrawIndirectCount());
         // 26.4-snapshot-8 给 DeviceLimits 追加了 maxTexelBufferElements（放在最后）；官方 Vulkan 后端
         // 直接报 VkPhysicalDeviceLimits.maxTexelBufferElements，这里照做，不做裁剪。
         DeviceLimits blazeLimits = new DeviceLimits(maxAnisotropy, (int)limits.minUniformBufferOffsetAlignment(),
