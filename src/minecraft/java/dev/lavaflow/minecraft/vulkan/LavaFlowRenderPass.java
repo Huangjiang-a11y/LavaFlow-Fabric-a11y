@@ -91,6 +91,10 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      * 打开，配合 {@code -Dlavaflow.packMultiDraw=true}。
      */
     private static final boolean ASSUME_MULTIDRAW = Boolean.getBoolean("lavaflow.assumeMultiDraw");
+    /** 打包路径是否走过，以及走过多少：没有这条日志，"地形没坏"可能只是这条路径没被调用。 */
+    private static volatile boolean PACK_LOGGED;
+    static long PACK_BATCHES;
+    static long PACK_RECORDS;
     /** 打包参数用的直接内存，按需增长后复用：一帧里可能被几批分别用到。 */
     private ByteBuffer packedCommands = MemoryUtil.memAlloc(4096);
     LavaFlowGpuTextureView[] colorViews;
@@ -1557,6 +1561,13 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             packed++;
         }
         if (packed == 0) return;
+        if (!PACK_LOGGED) {
+            PACK_LOGGED = true;
+            LavaFlowLog.info("pack", "multiDraw pack ENGAGED: first batch " + drawCount + " records -> 1 command"
+                    + " (feature=" + context.multiDrawIndirect() + ", assume=" + ASSUME_MULTIDRAW + ")");
+        }
+        PACK_BATCHES++;
+        PACK_RECORDS += packed;
         packedCommands.flip();
         // 映射内存而不是 device-local：理由见方法注释。块是槽位私有的，提交前写入即对设备可见。
         GpuBufferSlice.MappedView parameters = encoder.transientMemory().allocateStaging(
