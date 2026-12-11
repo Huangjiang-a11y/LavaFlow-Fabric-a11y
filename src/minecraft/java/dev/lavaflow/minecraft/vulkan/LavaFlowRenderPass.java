@@ -1628,32 +1628,9 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         // 试过在这里合并首尾相接的记录（前一条 firstIndex+indexCount == 后一条 firstIndex 且
         // vertexOffset/instanceCount/firstInstance 相同），真机实测 m=0.0：Sodium 的批里记录从不相邻，
         // 一次都没合上。已删除，不再重复这个尝试——省下的是理论上的，实测为零。
-        // 探针：数一数这条记录能不能并进前一条（前一条 firstIndex+indexCount 正好接上，且
-        // vertexOffset/instanceCount/firstInstance 相同）。只统计，不改变录进去的命令——带 Sodium 时
-        // 实测合并命中为零，但那时是 Sodium 的记录布局；vanilla 批处理的记录可能不同，先量再决定要不要做。
-        int previousEnd = -1;
-        int previousVertexOffset = 0;
-        int previousInstances = 0;
-        int previousFirstInstance = 0;
-        for (int draw = 0; draw < count; draw++) {
-            long command = base + (long) draw * VkDrawIndexedIndirectCommand.SIZEOF;
-            int indexCount = MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.INDEXCOUNT);
-            int instances = MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.INSTANCECOUNT);
-            if (drawsNothing(indexCount, instances)) {
-                LavaFlowFrameStats.indirectSkipped(1);
-                continue;
-            }
-            int firstIndex = MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.FIRSTINDEX);
-            int vertexOffset = MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.VERTEXOFFSET);
-            int firstInstance = MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.FIRSTINSTANCE);
-            if (previousEnd == firstIndex && vertexOffset == previousVertexOffset
-                    && instances == previousInstances && firstInstance == previousFirstInstance) {
-                LavaFlowFrameStats.indirectAdjacent(1);
-            }
-            previousEnd = firstIndex + indexCount;
-            previousVertexOffset = vertexOffset;
-            previousInstances = instances;
-            previousFirstInstance = firstInstance;
+        // 这里试过"合并首尾相接的记录"：带 Sodium 时 m=0.0，vanilla 时候选对数 a=0.0，两种批处理都
+        // 不相邻——vanilla 每条记录都有自己的 vertexOffset（不同区块的顶点基址），Sodium 的布局也不相接。
+        // 所以这条命令数优化在两种上游批处理下都不成立，别再重试。
             vkCmdDrawIndexed(commandBuffer, indexCount, instances,
                     MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.FIRSTINDEX),
                     MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.VERTEXOFFSET),

@@ -111,13 +111,10 @@ public final class LavaFlowFrameStats {
 
     private static long indirectSplit;
     private static long indirectSkipped;
-    /** 展开时首尾相接、可合并的相邻记录对数（只统计，不合并）。 */
-    private static long indirectAdjacent;
     private static long indirectNativeAtReport;
     private static long indirectExpandedAtReport;
     private static long indirectSplitAtReport;
     private static long indirectSkippedAtReport;
-    private static long indirectAdjacentAtReport;
     private static long submits;
     private static long submitsAtReport;
     private static long framesAtReport;
@@ -277,12 +274,6 @@ public final class LavaFlowFrameStats {
     }
 
     /** Indirect commands dropped because they draw nothing. See {@link #indirectNative(int)}. */
-    /** 记一笔"这条记录与上一条首尾相接"的对数。 */
-    public static void indirectAdjacent(int commands) {
-        if (!ENABLED) return;
-        indirectAdjacent += commands;
-    }
-
     public static void indirectSkipped(int commands) {
         if (!ENABLED) return;
         indirectSkipped += commands;
@@ -677,7 +668,6 @@ public final class LavaFlowFrameStats {
         pipelineNanosAtReport = pipelineNanos;
         indirectSplitAtReport = indirectSplit;
         indirectSkippedAtReport = indirectSkipped;
-        indirectAdjacentAtReport = indirectAdjacent;
         submitsAtReport = submits;
         retiredBuffersAtReport = retiredBuffers;
         retiredViewsAtReport = retiredViews;
@@ -725,8 +715,6 @@ public final class LavaFlowFrameStats {
         double indirectExpandedPerFrame = framesSince == 0 ? 0 : (indirectExpanded - indirectExpandedAtReport) / (double) framesSince;
         double indirectSplitPerFrame = framesSince == 0 ? 0 : (indirectSplit - indirectSplitAtReport) / (double) framesSince;
         double indirectSkippedPerFrame = framesSince == 0 ? 0 : (indirectSkipped - indirectSkippedAtReport) / (double) framesSince;
-        double indirectAdjacentPerFrame = framesSince == 0 ? 0
-                : (indirectAdjacent - indirectAdjacentAtReport) / (double) framesSince;
         double submitsPerFrame = framesSince == 0 ? 0 : (submits - submitsAtReport) / (double) framesSince;
         long bindsSince = pipelineBinds - pipelineBindsAtReport;
         long rebindsSince = pipelineRebinds - pipelineRebindsAtReport;
@@ -807,10 +795,9 @@ public final class LavaFlowFrameStats {
                 "barriers=%.1f copy=%.1f submits=%.1f up=%.1f upKB=%.0f", barriersPerFrame,
                 copyBarriersPerFrame, submitsPerFrame, uploadsPerFrame, uploadKbPerFrame));
         if (indirectNativePerFrame + indirectExpandedPerFrame + indirectSplitPerFrame
-                + indirectSkippedPerFrame + indirectAdjacentPerFrame > 0) {
-            sync.append(String.format(" indirect=n%.1f/e%.1f/s%.1f/k%.1f/a%.1f", indirectNativePerFrame,
-                    indirectExpandedPerFrame, indirectSplitPerFrame, indirectSkippedPerFrame,
-                    indirectAdjacentPerFrame));
+                + indirectSkippedPerFrame > 0) {
+            sync.append(String.format(" indirect=n%.1f/e%.1f/s%.1f/k%.1f", indirectNativePerFrame,
+                    indirectExpandedPerFrame, indirectSplitPerFrame, indirectSkippedPerFrame));
         }
         lines.add(sync.toString());
         StringBuilder mem = new StringBuilder("[lavaflow:mem] ");
