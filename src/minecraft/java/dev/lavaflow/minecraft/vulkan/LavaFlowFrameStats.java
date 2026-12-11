@@ -288,6 +288,13 @@ public final class LavaFlowFrameStats {
         indirectSkipped += commands;
     }
 
+    /** 记一笔主机到设备的缓冲上传：{@code writeToBuffer} 的实际字节数。 */
+    public static void bufferUploaded(long bytes) {
+        if (bytes <= 0) return;
+        uploadCalls++;
+        uploadBytes += bytes;
+    }
+
     public static void copyBarrierRecorded() {
         if (!ENABLED) return;
         copyBarriers++;
