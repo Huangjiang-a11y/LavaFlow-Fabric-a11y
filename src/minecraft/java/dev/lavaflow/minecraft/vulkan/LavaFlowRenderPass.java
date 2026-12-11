@@ -1631,6 +1631,14 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         // 这里试过"合并首尾相接的记录"：带 Sodium 时 m=0.0，vanilla 时候选对数 a=0.0，两种批处理都
         // 不相邻——vanilla 每条记录都有自己的 vertexOffset（不同区块的顶点基址），Sodium 的布局也不相接。
         // 所以这条命令数优化在两种上游批处理下都不成立，别再重试。
+        for (int draw = 0; draw < count; draw++) {
+            long command = base + (long) draw * VkDrawIndexedIndirectCommand.SIZEOF;
+            int indexCount = MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.INDEXCOUNT);
+            int instances = MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.INSTANCECOUNT);
+            if (drawsNothing(indexCount, instances)) {
+                LavaFlowFrameStats.indirectSkipped(1);
+                continue;
+            }
             vkCmdDrawIndexed(commandBuffer, indexCount, instances,
                     MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.FIRSTINDEX),
                     MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.VERTEXOFFSET),
