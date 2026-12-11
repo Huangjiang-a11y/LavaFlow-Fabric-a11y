@@ -72,6 +72,10 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      * 把 multiDrawIndexed 收到的一批记录包成一条 {@code vkCmdDrawIndexedIndirect}。默认关，用
      * {@code -Dlavaflow.packMultiDraw=true} 打开，且只在设备启用了 multiDrawIndirect 时才会走。
      *
+     * <p>真机实测（Mali-G76，驱动 19.0.0）：该设备 {@code limits.maxDrawIndirectCount=1}，强制下发
+     * count>1 时只执行第一批，地形大面积缺块（日志 {@code multiDraw pack ENGAGED: first batch 14
+     * records -> 1 command}）。所以这条路在这类移动 GPU 上不存在，不要试图绕过特性检查。
+     *
      * <p>这台设备（Mali-G76）上的驱动对一次 {@code vkCmdDrawIndexed} 收固定开销：同一份 Vulkan
      * 基准里 draw_tiny 28.0 µs、draw_uniform 31.3 µs，与画多少三角形几乎无关；而一个装下约 42 笔
      * 绘制的多绘制批次只要 111.6 µs，批内每笔 2.66 µs。也就是说失败的是"条数"，不是"命令"。
@@ -81,16 +85,6 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      * （见 {@code TransientMemory.uploadGpu}），不是映射内存——后者才是"GPU 每条跨总线读一次"的来源。
      */
     private static final boolean PACK_MULTIDRAW = Boolean.getBoolean("lavaflow.packMultiDraw");
-    /**
-     * 实验开关：跳过多绘制间接的特性检查，强行按"一个间接命令带多条"下发。
-     *
-     * <p>存在的理由是这台设备（Mali-G76，驱动 19.0.0）把 {@code multiDrawIndirect} 报成 false，
-     * 而 Mali 驱动历史上就有少报特性的记录。按规范，未启用该特性时 {@code drawCount} 必须为 1，
-     * 所以这条路径不能默认开；但它能不能"实际工作"是个可以实测的问题：正确则地形完整，不正确则
-     * 每一批只画出第一条记录的三角形，缺块非常明显。用 {@code -Dlavaflow.assumeMultiDraw=true}
-     * 打开，配合 {@code -Dlavaflow.packMultiDraw=true}。
-     */
-    private static final boolean ASSUME_MULTIDRAW = Boolean.getBoolean("lavaflow.assumeMultiDraw");
     /** 打包路径是否走过，以及走过多少：没有这条日志，"地形没坏"可能只是这条路径没被调用。 */
     private static volatile boolean PACK_LOGGED;
     static long PACK_BATCHES;
@@ -1459,7 +1453,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         // 只有设备真的启用了 multiDrawIndirect 才打包：未启用时 count>1 的 vkCmdDrawIndexedIndirect
         // 按规范非法（drawCount 必须为 1），驱动"照做"是运气不是保证。Mali-G76 上报的就是 false，
         // 见真机日志 "device core features: multiDrawIndirect=false"。
-        if (PACK_MULTIDRAW && drawCount > 1 && (context.multiDrawIndirect() || ASSUME_MULTIDRAW)) {
+        if (PACK_MULTIDRAW && drawCount > 1 && context.multiDrawIndirect()) {
             packAndDrawIndirect(commandBuffer, indexInfo, instanceCount, firstInstance, drawCount);
             return;
         }
@@ -1563,8 +1557,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         if (packed == 0) return;
         if (!PACK_LOGGED) {
             PACK_LOGGED = true;
-            LavaFlowLog.info("pack", "multiDraw pack ENGAGED: first batch " + drawCount + " records -> 1 command"
-                    + " (feature=" + context.multiDrawIndirect() + ", assume=" + ASSUME_MULTIDRAW + ")");
+            LavaFlowLog.info("pack", "multiDraw pack ENGAGED: first batch " + drawCount + " records -> 1 command");
         }
         PACK_BATCHES++;
         PACK_RECORDS += packed;
