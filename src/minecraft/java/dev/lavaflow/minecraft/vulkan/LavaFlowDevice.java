@@ -116,10 +116,12 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
         LOGGER.log(System.Logger.Level.INFO,
                 "Vulkan capabilities: dynamicRendering={0}, pushDescriptors={1}, multiDrawIndirect={2}, "
                         + "nonZeroFirstInstance={3}, "
-                        + "fillModeNonSolid={4}, vertexAttributeDivisor={5}",
+                        + "fillModeNonSolid={4}, vertexAttributeDivisor={5}, "
+                        + "rawLimits.maxDrawIndirectCount={6}",
                 context.dynamicRendering(), context.pushDescriptors(), context.multiDrawIndirect(),
                 context.drawIndirectFirstInstance(),
-                context.fillModeNonSolid(), context.vertexAttributeDivisor());
+                context.fillModeNonSolid(), context.vertexAttributeDivisor(),
+                limits.maxDrawIndirectCount());
         deviceInfo = new DeviceInfo(context.deviceName(), vendorName(context.properties().vendorID()),
                 driverInfo(context), true,
                 // Exactly "Vulkan", matching the name Minecraft's own backend reports. Mods select
