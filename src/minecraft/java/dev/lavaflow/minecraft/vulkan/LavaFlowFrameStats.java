@@ -63,6 +63,15 @@ public final class LavaFlowFrameStats {
     private static long barriersAtReport;
     private static long copyBarriers;
     private static long copyBarriersAtReport;
+    /**
+     * 每帧的上传笔数与字节数。区块网格上传在驱动基准里是 0.35 ms 一次（比一次绘制贵十倍），
+     * 但那只说明单次贵，说明不了一帧里有几次。这两个计数是回答后者的：真机上一帧到底传了多少，
+     * 传的是几百字节还是几兆。没有它，"优化上传路径"就是朝着一个不知道有多大的东西使劲。
+     */
+    private static long uploadCalls;
+    private static long uploadBytes;
+    private static long uploadCallsAtReport;
+    private static long uploadBytesAtReport;
     private static long indirectNative;
     private static long indirectExpanded;
     private static long indirectSplit;
@@ -184,6 +193,13 @@ public final class LavaFlowFrameStats {
         if (!ENABLED) return;
         indirectSkipped += commands;
     }
+    /** 记一笔主机到设备的缓冲上传：{@code writeToBuffer} 的实际字节数。 */
+    public static void bufferUploaded(long bytes) {
+        if (bytes <= 0) return;
+        uploadCalls++;
+        uploadBytes += bytes;
+    }
+
     /** Counts one queue submission. */
     public static void workSubmitted() {
         if (!ENABLED) return;
@@ -519,6 +535,8 @@ public final class LavaFlowFrameStats {
         descriptorInvalidationsAtReport = descriptorInvalidations;
         barriersAtReport = barriers;
         copyBarriersAtReport = copyBarriers;
+        uploadCallsAtReport = uploadCalls;
+        uploadBytesAtReport = uploadBytes;
         indirectNativeAtReport = indirectNative;
         indirectExpandedAtReport = indirectExpanded;
         indirectSplitAtReport = indirectSplit;
@@ -562,6 +580,9 @@ public final class LavaFlowFrameStats {
         double invalidationsPerFrame = framesSince == 0 ? 0 : invalidationsSince / (double) framesSince;
         double barriersPerFrame = framesSince == 0 ? 0 : (barriers - barriersAtReport) / (double) framesSince;
         double copyBarriersPerFrame = framesSince == 0 ? 0 : (copyBarriers - copyBarriersAtReport) / (double) framesSince;
+        double uploadsPerFrame = framesSince == 0 ? 0 : (uploadCalls - uploadCallsAtReport) / (double) framesSince;
+        double uploadKbPerFrame = framesSince == 0 ? 0
+                : (uploadBytes - uploadBytesAtReport) / 1024.0 / (double) framesSince;
         double indirectNativePerFrame = framesSince == 0 ? 0 : (indirectNative - indirectNativeAtReport) / (double) framesSince;
         double indirectExpandedPerFrame = framesSince == 0 ? 0 : (indirectExpanded - indirectExpandedAtReport) / (double) framesSince;
         double indirectSplitPerFrame = framesSince == 0 ? 0 : (indirectSplit - indirectSplitAtReport) / (double) framesSince;
@@ -625,8 +646,8 @@ public final class LavaFlowFrameStats {
                 bindsPerFrame, rebindRatio, bindRecordsPerFrame, vertexBindsPerFrame,
                 vertexBindCallsPerFrame, vertexRebindRatio, pushesPerFrame, uniformChangesPerFrame));
         StringBuilder sync = new StringBuilder("[lavaflow:sync] ").append(String.format(
-                "barriers=%.1f copy=%.1f submits=%.1f", barriersPerFrame, copyBarriersPerFrame,
-                submitsPerFrame));
+                "barriers=%.1f copy=%.1f submits=%.1f up=%.1f upKB=%.0f", barriersPerFrame,
+                copyBarriersPerFrame, submitsPerFrame, uploadsPerFrame, uploadKbPerFrame));
         if (indirectNativePerFrame + indirectExpandedPerFrame + indirectSplitPerFrame
                 + indirectSkippedPerFrame > 0) {
             sync.append(String.format(" indirect=n%.1f/e%.1f/s%.1f/k%.1f", indirectNativePerFrame,

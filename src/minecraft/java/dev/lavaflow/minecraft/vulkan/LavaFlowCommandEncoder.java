@@ -767,6 +767,15 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         long size = source.remaining();
         if (size == 0) return;
         if (size > destination.length()) throw new IllegalArgumentException("Destination buffer slice is too small");
+        if (FORCE_INDIRECT_EXPAND && destination.buffer() instanceof LavaFlowGpuBuffer params
+                && (params.usage() & GpuBuffer.USAGE_INDIRECT_PARAMETERS) != 0
+                && params.writeMappedIfAvailable(destination.offset(), source)) {
+            // 字节已经落在 GPU 读的同一块内存里，主机副本为准；没有设备拷贝，也就没有要等的 TRANSFER。
+            return;
+        }
+        // 自检交给 copyToBuffer 那一侧做：它读的是暂存区里即将被拷走的同一段字节。以前两头都扫，
+        // 同一份顶点数据每笔上传被解析两遍，而区块网格的上传正在热路径上。
+        LavaFlowFrameStats.bufferUploaded(size);
         GpuBufferSlice staging = transientMemory.uploadStaging(source, 1);
         copyToBuffer(staging, destination.slice(0, size), "writeToBuffer");
     }
