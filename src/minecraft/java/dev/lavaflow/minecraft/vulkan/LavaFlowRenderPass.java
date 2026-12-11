@@ -613,8 +613,16 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             // 通道要采样同一张图，布局对不上就只能把通道拆开——Mali 上这一拆是一整屏 tile 的
             // 存回加 LOAD。通道此时已经逻辑关闭（submitRenderPass 先把 renderPassOpen 置假再进来），
             // 这里把写过的附件直接落回 SAMPLED，下一份通道进来时布局已经是对的。
+            //
+            // 判据原来只认 "Animate" / "Update light" 两个通道名的前缀，于是漏掉了往图集里画的
+            // 离屏通道：真机日志里每帧稳定一次
+            //   [split] minecraft:pipeline/gui_textured_premultiplied_alpha -> UI items atlas=2/2 (want=5)
+            // 就是"Item_to_GUI_item_atlas" 把这张图集当颜色附件写完、GUI 通道又去采样它。多认一个
+            // "附件名字里有 atlas" 就够了：布局转换本身没消失，但被挪到了通道外——通道外转换只要
+            // 一个屏障，通道内转换要拆通道，这台设备拆一次 0.67 ms。
             if (SAMPLED_HANDOFF && !deferred && !encoder.renderPassOpen() && colorViews != null
-                    && (passLabel().startsWith("Animate") || passLabel().startsWith("Update light"))) {
+                    && (passLabel().startsWith("Animate") || passLabel().startsWith("Update light")
+                    || writesSharedAtlas())) {
                 int want = LavaFlowVk.sampledLayout();
                 for (LavaFlowGpuTextureView view : colorViews) {
                     if (view != null && !view.texture().isClosed() && view.texture().effectiveLayout() != want) {
@@ -661,6 +669,20 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         }
         RenderPassDescriptor.Attachment d = depthView == null ? null : depthAttachment();
         return d == null || d.store();
+    }
+
+    /**
+     * 本通道是否把某张 atlas 当颜色附件写。图集是跨通道共享的：这一份通道写完，下一份就要采样它，
+     * 所以结束时必须把它交回采样布局，否则下游只能拆通道来转（见调用处的注释）。
+     */
+    private boolean writesSharedAtlas() {
+        if (colorViews == null) return false;
+        for (LavaFlowGpuTextureView view : colorViews) {
+            if (view == null || view.texture().isClosed()) continue;
+            String label = view.texture().label();
+            if (label != null && label.toLowerCase(java.util.Locale.ROOT).contains("atlas")) return true;
+        }
+        return false;
     }
 
     private String passLabel() {
