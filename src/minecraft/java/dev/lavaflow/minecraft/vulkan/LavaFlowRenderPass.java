@@ -58,8 +58,9 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     private static final int INDEXED_INFO_INDEX_COUNT = VkMultiDrawIndexedInfoEXT.INDEXCOUNT / Integer.BYTES;
     private static final int INDEXED_INFO_VERTEX_OFFSET = VkMultiDrawIndexedInfoEXT.VERTEXOFFSET / Integer.BYTES;
     /**
-     * 把 multiDrawIndexed 收到的一批记录包成一条 {@code vkCmdDrawIndexedIndirect}。默认开，
-     * {@code -Dlavaflow.noPackMultiDraw=true} 退回逐条展开。
+     * 把 multiDrawIndexed 收到的一批记录包成一条 {@code vkCmdDrawIndexedIndirect}。默认关，用
+     * {@code -Dlavaflow.packMultiDraw=true} 打开，且只在设备启用了 multiDrawIndirect 时才会走
+     * （Mali-G76 报 false，所以那条路在它上面永远不生效——不要拿这台机器验证它）。
      *
      * <p>这台设备的驱动对一次 {@code vkCmdDrawIndexed} 收固定开销：同一份 Vulkan 基准里 draw_tiny 28.0 µs、
      * draw_uniform 31.3 µs，与画多少三角形几乎无关；而一个装下约 42 笔的多绘制批次只要 111.6 µs。
@@ -69,7 +70,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      * 通道内的屏障只许命名图形阶段，唯一合法解法是拆通道——这台设备拆一次 0.67 ms，每批拆一次就把
      * 收益赔光。映射块属于本提交槽位，写入发生在提交之前，按主机写入的可见性保证无需屏障。
      */
-    private static final boolean PACK_MULTIDRAW = !Boolean.getBoolean("lavaflow.noPackMultiDraw");
+    private static final boolean PACK_MULTIDRAW = Boolean.getBoolean("lavaflow.packMultiDraw");
     /** 打包参数用的直接内存，按需增长后复用。 */
     private ByteBuffer packedCommands = MemoryUtil.memAlloc(4096);
 
@@ -714,7 +715,10 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         if (drawCount <= 0) return;
         pushDescriptors();
         VkCommandBuffer commandBuffer = encoder.commandBuffer();
-        if (PACK_MULTIDRAW && drawCount > 1 && instanceCount > 0) {
+        // 只有设备真的启用了 multiDrawIndirect 才打包：未启用时 count>1 的 vkCmdDrawIndexedIndirect
+        // 按规范是非法的（drawCount 必须为 1），驱动"照做"是幸运而不是保证。Mali-G76 上这个核心
+        // 特性报的是 false（见真机日志 "device core features: multiDrawIndirect=false"）。
+        if (PACK_MULTIDRAW && drawCount > 1 && instanceCount > 0 && context.multiDrawIndirect()) {
             packAndDrawIndirect(commandBuffer, indexInfo, instanceCount, firstInstance, drawCount);
             return;
         }
