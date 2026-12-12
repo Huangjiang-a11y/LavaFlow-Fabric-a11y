@@ -74,6 +74,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private boolean warBarrierDoneThisFrame;
     /** sync2 入口第一次被用到时打一行，确认它真的生效了。 */
     private boolean sync2Used;
+    /** sync2 调用失败过：之后一律走老入口，不再试。 */
+    private boolean sync2Failed;
     /** 通道内清颜色这件事只可能是调用方错了，报一次就够了。 */
     private boolean warnedClearInsidePass;
     private long waitSemaphore;
@@ -973,7 +975,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                                  VkMemoryBarrier.Buffer memory,
                                  VkBufferMemoryBarrier.Buffer buffers,
                                  VkImageMemoryBarrier.Buffer images) {
-        if (!context.synchronization2()) {
+        if (!context.synchronization2() || sync2Failed) {
             vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, memory, buffers, images);
             return;
         }
@@ -1023,11 +1025,21 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         }
         if (!sync2Used) {
             sync2Used = true;
-            LOGGER.log(System.Logger.Level.INFO, "sync2 首次生效: src={0} dst={1} core={2}",
-                    srcStage, dstStage, context.synchronization2Core());
+            // 走 stderr 而不是 LOGGER：日志行在真机上会被原生库的输出冲掉，
+            // 这一行的存在与否是判断入口有没有被调到的唯一依据。
+            System.err.println("[lavaflow] sync2 首次调用: src=0x" + Integer.toHexString(srcStage)
+                    + " dst=0x" + Integer.toHexString(dstStage) + " core=" + context.synchronization2Core());
         }
-        if (context.synchronization2Core()) org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(commandBuffer, dependency);
-        else org.lwjgl.vulkan.KHRSynchronization2.vkCmdPipelineBarrier2KHR(commandBuffer, dependency);
+        try {
+            if (context.synchronization2Core()) org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(commandBuffer, dependency);
+            else org.lwjgl.vulkan.KHRSynchronization2.vkCmdPipelineBarrier2KHR(commandBuffer, dependency);
+        } catch (Throwable failure) {
+            // 失败就退回 1.1 入口：一次屏障少一层检查，好过把游戏状态搞崩。
+            sync2Failed = true;
+            System.err.println("[lavaflow] sync2 调用失败，退回 vkCmdPipelineBarrier");
+            failure.printStackTrace();
+            vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, memory, buffers, images);
+        }
     }
 
     /** 只发不记统计：全局屏障的公共部分。 */
