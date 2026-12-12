@@ -68,7 +68,15 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
      * 通道内的屏障只许命名图形阶段，唯一合法解法是拆通道——这台设备拆一次 0.67 ms，每批拆一次就把
      * 收益赔光。映射块属于本提交槽位，写入发生在提交之前，按主机写入的可见性保证无需屏障。
      */
-    private static final boolean PACK_MULTIDRAW = Boolean.getBoolean("lavaflow.packMultiDraw");
+    private static final Boolean PACK_MULTIDRAW_OVERRIDE =
+            System.getProperty("lavaflow.packMultiDraw") == null ? null
+                    : Boolean.valueOf(System.getProperty("lavaflow.packMultiDraw"));
+
+    /** 设备报了 multiDrawIndirect 且上限 >1 就默认打包；没有这个能力时 count>1 是非法下发。 */
+    private boolean packMultiDraw() {
+        if (PACK_MULTIDRAW_OVERRIDE != null) return PACK_MULTIDRAW_OVERRIDE;
+        return context.multiDrawIndirect() && context.maxDrawIndirectCount() > 1;
+    }
     /** 打包参数用的直接内存，按需增长后复用。 */
     private ByteBuffer packedCommands = MemoryUtil.memAlloc(4096);
 
@@ -724,7 +732,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         VkCommandBuffer commandBuffer = encoder.commandBuffer();
         // 只有设备真的启用了 multiDrawIndirect 才打包：未启用时 count>1 的 vkCmdDrawIndexedIndirect
         // 按规范非法（drawCount 必须为 1），驱动"照做"是运气不是保证。Mali-G76 上报的就是 false。
-        if (PACK_MULTIDRAW && drawCount > 1 && instanceCount > 0 && context.multiDrawIndirect()) {
+        if (packMultiDraw() && drawCount > 1 && instanceCount > 0 && context.multiDrawIndirect()) {
             packAndDrawIndirect(commandBuffer, indexInfo, instanceCount, firstInstance, drawCount);
             return;
         }
@@ -810,8 +818,17 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         MemoryUtil.memCopy(MemoryUtil.memAddress(packedCommands), MemoryUtil.memAddress(parameters.data()),
                 packedCommands.remaining());
         GpuBufferSlice slice = parameters.slice();
-        vkCmdDrawIndexedIndirect(commandBuffer, ((LavaFlowGpuBuffer) slice.buffer()).handle(),
-                slice.offset(), packed, VkDrawIndexedIndirectCommand.SIZEOF);
+        // 一次 indirect 最多带 limits.maxDrawIndirectCount 条；超了就按上限切开分几条发。
+        long handle = ((LavaFlowGpuBuffer) slice.buffer()).handle();
+        int maxBatch = Math.max(1, context.maxDrawIndirectCount());
+        int emitted = 0;
+        while (emitted < packed) {
+            int chunk = Math.min(packed - emitted, maxBatch);
+            vkCmdDrawIndexedIndirect(commandBuffer, handle,
+                    slice.offset() + (long) emitted * VkDrawIndexedIndirectCommand.SIZEOF,
+                    chunk, VkDrawIndexedIndirectCommand.SIZEOF);
+            emitted += chunk;
+        }
         LavaFlowFrameStats.indirectNative(packed);
     }
 

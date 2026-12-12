@@ -74,6 +74,10 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     private boolean dynamicRendering;
     private boolean fillModeNonSolid;
     private boolean multiDrawIndirect;
+    /** 一次 vkCmdDrawIndexedIndirect 能带的批数上限；打包时按它夹取。 */
+    private int maxDrawIndirectCount = 1;
+    /** synchronization2 可用（26.2 只有扩展路径）。 */
+    private boolean synchronization2;
     private boolean drawIndirectFirstInstance;
     private boolean vertexAttributeDivisor;
     private Set<String> enabledExtensions = Set.of();
@@ -90,7 +94,11 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     private boolean validationEnabled;
     private final List<String> validationMessages = Collections.synchronizedList(new ArrayList<>());
 
+    /** LWJGL 没有导出这个常量，只能写字面量。 */
+    private static final String SYNC2_EXTENSION = "VK_KHR_synchronization2";
+
     private record DeviceCapabilities(boolean swapchain, boolean pushDescriptors, boolean dynamicRendering,
+                                      boolean synchronization2,
                                       boolean fillModeNonSolid, boolean multiDrawIndirect,
                                       boolean drawIndirectFirstInstance,
                                       boolean vertexAttributeDivisor, Set<String> extensions) {}
@@ -355,6 +363,8 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             if (selectedCapabilities != null) {
                 pushDescriptors = selectedCapabilities.pushDescriptors();
                 dynamicRendering = selectedCapabilities.dynamicRendering();
+                synchronization2 = selectedCapabilities.synchronization2();
+                maxDrawIndirectCount = Math.max(1, properties.limits().maxDrawIndirectCount());
                 fillModeNonSolid = selectedCapabilities.fillModeNonSolid();
                 multiDrawIndirect = selectedCapabilities.multiDrawIndirect();
                 drawIndirectFirstInstance = selectedCapabilities.drawIndirectFirstInstance();
@@ -535,6 +545,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     extensions.contains(VK_KHR_SWAPCHAIN_EXTENSION_NAME),
                     extensions.contains(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME),
                     dynamicFeatures != null && dynamicFeatures.dynamicRendering(),
+                    extensions.contains(SYNC2_EXTENSION),
                     core.fillModeNonSolid(), core.multiDrawIndirect(), core.drawIndirectFirstInstance(),
                     divisorFeatures != null && divisorFeatures.vertexAttributeInstanceRateDivisor(),
                     Set.copyOf(extensions));
@@ -542,6 +553,19 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     }
 
     private void createDevice() {
+        try {
+            createDeviceAttempt(false);
+        } catch (RuntimeException failure) {
+            // sync2 特性启用失败会把设备整个建不起来（CI 的软件驱动就干过），关掉它重试一次。
+            if (!synchronization2) throw failure;
+            LOGGER.log(System.Logger.Level.WARNING,
+                    "启用 synchronization2 失败（{0}），关掉它重试", failure.getMessage());
+            synchronization2 = false;
+            createDeviceAttempt(true);
+        }
+    }
+
+    private void createDeviceAttempt(boolean retry) {
         try (MemoryStack stack = stackPush()) {
             int count = graphicsFamily == presentFamily ? 1 : 2;
             VkDeviceQueueCreateInfo.Buffer queues = VkDeviceQueueCreateInfo.calloc(count, stack);
@@ -558,11 +582,17 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 featureChain = VkPhysicalDeviceDynamicRenderingFeaturesKHR.calloc(stack).sType$Default()
                         .dynamicRendering(true).pNext(featureChain).address();
             }
+            if (synchronization2) {
+                featureChain = VkPhysicalDeviceSynchronization2FeaturesKHR.calloc(stack).sType$Default()
+                        .synchronization2(true).pNext(featureChain).address();
+            }
             if (vertexAttributeDivisor) {
                 featureChain = VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT.calloc(stack).sType$Default()
                         .vertexAttributeInstanceRateDivisor(true).pNext(featureChain).address();
             }
+            boolean sync2ExtPath = synchronization2 && !forceLegacyRenderPass();
             int extensionCount = 1 + (pushDescriptors ? 1 : 0) + (dynamicRendering ? 3 : 0)
+                    + (sync2ExtPath ? 1 : 0)
                     + (vertexAttributeDivisor ? 1 : 0);
             PointerBuffer extensionNames = stack.mallocPointer(extensionCount);
             extensionNames.put(stack.UTF8(VK_KHR_SWAPCHAIN_EXTENSION_NAME));
@@ -572,6 +602,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 extensionNames.put(stack.UTF8(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME));
                 extensionNames.put(stack.UTF8(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME));
             }
+            if (sync2ExtPath) extensionNames.put(stack.UTF8(SYNC2_EXTENSION));
             if (vertexAttributeDivisor) extensionNames.put(stack.UTF8(VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME));
             extensionNames.flip();
             VkDeviceCreateInfo info = VkDeviceCreateInfo.calloc(stack).sType$Default().pQueueCreateInfos(queues)
@@ -662,6 +693,14 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
         }
     }
     boolean dynamicRendering() { return dynamicRendering && !forceLegacyRenderPass(); }
+
+    /** synchronization2 可用：26.2 只走扩展路径，-Dlavaflow.sync2=false 可关。 */
+    boolean synchronization2() {
+        return synchronization2 && !forceLegacyRenderPass()
+                && !"false".equals(System.getProperty("lavaflow.sync2"));
+    }
+
+    int maxDrawIndirectCount() { return maxDrawIndirectCount; }
     boolean fillModeNonSolid() { return fillModeNonSolid; }
     boolean multiDrawIndirect() { return multiDrawIndirect; }
     boolean drawIndirectFirstInstance() { return drawIndirectFirstInstance; }
