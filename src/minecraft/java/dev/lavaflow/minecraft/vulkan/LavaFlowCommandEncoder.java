@@ -989,7 +989,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 System.err.println("[lavaflow] sync2 首次调用: src=0x" + Integer.toHexString(srcStage)
                         + " dst=0x" + Integer.toHexString(dstStage) + " core=false");
             }
-            org.lwjgl.vulkan.KHRSynchronization2.vkCmdPipelineBarrier2KHR(commandBuffer, dependency);
+            if (context.core13()) org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(commandBuffer, dependency);
+            else org.lwjgl.vulkan.KHRSynchronization2.vkCmdPipelineBarrier2KHR(commandBuffer, dependency);
         } finally {
             if (heapMemory != 0) MemoryUtil.nmemFree(heapMemory);
             if (heapBuffers != 0) MemoryUtil.nmemFree(heapBuffers);

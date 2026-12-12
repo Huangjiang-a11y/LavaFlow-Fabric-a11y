@@ -76,8 +76,19 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     private boolean multiDrawIndirect;
     /** 一次 vkCmdDrawIndexedIndirect 能带的批数上限；打包时按它夹取。 */
     private int maxDrawIndirectCount = 1;
+    /** 实例实际声明的 API 版本；设备可用的版本级取它与设备 apiVersion 的较小者。 */
+    private int instanceApiVersion = VK_API_VERSION_1_1;
+    private int probedApiVersion;
+    private int featureLevel;
+    /** 版本级下限 1.1、上限 1.4：低于 1.1 后端跑不了，高于 1.4 没验证过。 */
+    private static final int API_1_1 = (1 << 22) | (1 << 12);
+    private static final int API_1_2 = (1 << 22) | (2 << 12);
+    private static final int API_1_3 = (1 << 22) | (3 << 12);
+    private static final int API_1_4 = (1 << 22) | (4 << 12);
     /** synchronization2 可用（26.3 只有扩展路径）。 */
     private boolean synchronization2;
+    private boolean synchronization2Core;
+    private boolean dynamicRenderingCore;
     private boolean drawIndirectFirstInstance;
     private boolean vertexAttributeDivisor;
     private Set<String> enabledExtensions = Set.of();
@@ -97,8 +108,10 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     /** LWJGL 没有导出这个常量，只能写字面量。 */
     private static final String SYNC2_EXTENSION = "VK_KHR_synchronization2";
 
-    private record DeviceCapabilities(boolean swapchain, boolean pushDescriptors, boolean dynamicRendering,
-                                      boolean synchronization2,
+    private record DeviceCapabilities(int apiVersion, int featureLevel,
+                                      boolean swapchain, boolean pushDescriptors, boolean dynamicRendering,
+                                      boolean dynamicRenderingCore,
+                                      boolean synchronization2, boolean synchronization2Core,
                                       boolean fillModeNonSolid, boolean multiDrawIndirect,
                                       boolean drawIndirectFirstInstance,
                                       boolean vertexAttributeDivisor, Set<String> extensions) {}
@@ -253,7 +266,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             VkApplicationInfo app = VkApplicationInfo.calloc(stack).sType$Default()
                     .pApplicationName(stack.UTF8("LavaFlow")).applicationVersion(VK_MAKE_VERSION(0, 1, 0))
                     .pEngineName(stack.UTF8("LavaFlow")).engineVersion(VK_MAKE_VERSION(0, 1, 0))
-                    .apiVersion(VK_API_VERSION_1_1);
+                    .apiVersion(instanceApiVersion = probeInstanceApiVersion());
             VkInstanceCreateInfo info = VkInstanceCreateInfo.calloc(stack).sType$Default()
                     .pApplicationInfo(app).ppEnabledExtensionNames(enabledExtensions);
             if (validation) {
@@ -398,7 +411,11 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             }
             if (selectedCapabilities != null) {
                 pushDescriptors = selectedCapabilities.pushDescriptors();
+                probedApiVersion = selectedCapabilities.apiVersion();
+                featureLevel = selectedCapabilities.featureLevel();
+                dynamicRenderingCore = selectedCapabilities.dynamicRenderingCore();
                 dynamicRendering = selectedCapabilities.dynamicRendering();
+                synchronization2Core = selectedCapabilities.synchronization2Core();
                 synchronization2 = selectedCapabilities.synchronization2();
                 maxDrawIndirectCount = Math.max(1, properties.limits().maxDrawIndirectCount());
                 fillModeNonSolid = selectedCapabilities.fillModeNonSolid();
@@ -553,12 +570,27 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 extensionProperties.free();
             }
 
-            boolean dynamicExtension = extensions.contains(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME)
-                    && extensions.contains(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME)
-                    && extensions.contains(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME);
+            // 1.2 起 renderpass2 / depth_stencil_resolve 是核心，1.3 起 dynamic rendering 也是核心：
+            // 进了核心的东西驱动不再列在扩展表里。只看扩展名会在 1.3 设备上把动态渲染判成 false。
+            VkPhysicalDeviceProperties deviceProperties = VkPhysicalDeviceProperties.calloc(stack);
+            vkGetPhysicalDeviceProperties(candidate, deviceProperties);
+            int apiVersion = deviceProperties.apiVersion();
+            // 可用版本级是 min(实例, 设备)：实例声明 1.1 时驱动不导出核心 1.3 入口名。
+            int effectiveApiVersion = Math.max(API_1_1,
+                    Math.min(Math.min(instanceApiVersion, apiVersion), API_1_4));
+            boolean core13 = effectiveApiVersion >= API_1_3;
+            LOGGER.log(System.Logger.Level.INFO,
+                    "LavaFlow capability probe: apiVersion={0}.{1}.{2} featureLevel={3}.{4} core1.3={5}",
+                    apiVersion >>> 22, (apiVersion >>> 12) & 0x3FF, apiVersion & 0xFFF,
+                    effectiveApiVersion >>> 22, (effectiveApiVersion >>> 12) & 0x3FF, core13);
+            boolean dynamicExtension = core13 || extensions.contains(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
             boolean divisorExtension = extensions.contains(VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
-            VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicFeatures = dynamicExtension
-                    ? VkPhysicalDeviceDynamicRenderingFeaturesKHR.calloc(stack).sType$Default() : null;
+            // 1.3 设备上驱动通常只填核心的 VkPhysicalDeviceVulkan13Features，不填 KHR 别名结构体。
+            VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicFeatures =
+                    dynamicExtension && !core13
+                            ? VkPhysicalDeviceDynamicRenderingFeaturesKHR.calloc(stack).sType$Default() : null;
+            VkPhysicalDeviceVulkan13Features vulkan13 = core13
+                    ? VkPhysicalDeviceVulkan13Features.calloc(stack).sType$Default() : null;
             VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT divisorFeatures = divisorExtension
                     ? VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT.calloc(stack).sType$Default() : null;
             // Vulkan 1.1 的特性位（shaderDrawParameters 等）不在 core VkPhysicalDeviceFeatures 里，
@@ -566,6 +598,10 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             VkPhysicalDeviceVulkan11Features vulkan11 = VkPhysicalDeviceVulkan11Features.calloc(stack)
                     .sType$Default();
             long featureChain = vulkan11.address();
+            if (vulkan13 != null) {
+                vulkan13.pNext(featureChain);
+                featureChain = vulkan13.address();
+            }
             if (dynamicFeatures != null) {
                 dynamicFeatures.pNext(featureChain);
                 featureChain = dynamicFeatures.address();
@@ -593,15 +629,49 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                             + "variablePointers={2}, storageBuffer16BitAccess={3}",
                     vulkan11.shaderDrawParameters(), vulkan11.multiview(), vulkan11.variablePointers(),
                     vulkan11.storageBuffer16BitAccess());
-            return new DeviceCapabilities(
+            boolean coreDynamicFeature = core13 && vulkan13.dynamicRendering();
+            boolean khrDynamicFeature = dynamicFeatures != null && dynamicFeatures.dynamicRendering();
+            boolean coreSync2Feature = core13 && vulkan13.synchronization2();
+            LOGGER.log(System.Logger.Level.INFO,
+                    "LavaFlow dynamic rendering probe: core13Features={0}, khrFeatures={1}, coreSync2={2}",
+                    coreDynamicFeature, khrDynamicFeature, coreSync2Feature);
+            return new DeviceCapabilities(apiVersion, effectiveApiVersion,
                     extensions.contains(VK_KHR_SWAPCHAIN_EXTENSION_NAME),
                     extensions.contains(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME),
-                    dynamicFeatures != null && dynamicFeatures.dynamicRendering(),
-                    extensions.contains(SYNC2_EXTENSION),
+                    coreDynamicFeature || khrDynamicFeature,
+                    core13,
+                    coreSync2Feature || extensions.contains(SYNC2_EXTENSION),
+                    core13,
                     core.fillModeNonSolid(), core.multiDrawIndirect(), core.drawIndirectFirstInstance(),
                     divisorFeatures != null && divisorFeatures.vertexAttributeInstanceRateDivisor(),
                     Set.copyOf(extensions));
         }
+    }
+
+    /**
+     * 问 loader 支持的最高实例版本，并夹在 1.1~1.4。
+     *
+     * <p>这个值决定驱动填哪一档特性结构体：实例按 1.1 创建时，问
+     * {@code VkPhysicalDeviceVulkan13Features} 只会拿回全 false。Android 的 loader 只报 1.1，
+     * 所以真机上核心 1.3 入口名永远不会被导出，只能走扩展路径。
+     */
+    private static int probeInstanceApiVersion() {
+        int loader = VK_API_VERSION_1_1;
+        try (MemoryStack stack = stackPush()) {
+            IntBuffer version = stack.mallocInt(1);
+            if (org.lwjgl.vulkan.VK11.vkEnumerateInstanceVersion(version) == VK_SUCCESS) {
+                int reported = version.get(0);
+                if (reported > 0) loader = reported;
+            }
+        } catch (Throwable ignored) {
+            // 1.1 之前的 loader 没有这个入口；下限本来就是 1.1。
+        }
+        int effective = Math.max(API_1_1, Math.min(loader, API_1_4));
+        LOGGER.log(System.Logger.Level.INFO,
+                "[vulkan] 实例 API 版本：loader 报 {0}.{1}.{2}，实际使用 {3}.{4}",
+                loader >>> 22, (loader >>> 12) & 0x3FF, loader & 0xFFF,
+                effective >>> 22, (effective >>> 12) & 0x3FF);
+        return effective;
     }
 
     private void createDevice() {
@@ -632,29 +702,49 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     .fillModeNonSolid(fillModeNonSolid)
                     .multiDrawIndirect(multiDrawIndirect);
             long featureChain = NULL;
-            if (dynamicRendering && !forceLegacyRenderPass()) {
-                featureChain = VkPhysicalDeviceDynamicRenderingFeaturesKHR.calloc(stack).sType$Default()
-                        .dynamicRendering(true).pNext(featureChain).address();
-            }
-            if (synchronization2) {
-                featureChain = VkPhysicalDeviceSynchronization2FeaturesKHR.calloc(stack).sType$Default()
-                        .synchronization2(true).pNext(featureChain).address();
+            boolean wantDynamic = dynamicRendering && !forceLegacyRenderPass();
+            if (dynamicRenderingCore) {
+                // 核心设备只能挂一份 VkPhysicalDeviceVulkan13Features：同一 sType 挂两次是非法结构，
+                // 动态渲染与 synchronization2 必须写进同一个结构体。
+                if (wantDynamic || synchronization2) {
+                    featureChain = VkPhysicalDeviceVulkan13Features.calloc(stack).sType$Default()
+                            .dynamicRendering(wantDynamic).synchronization2(synchronization2)
+                            .pNext(featureChain).address();
+                }
+            } else {
+                if (wantDynamic) {
+                    featureChain = VkPhysicalDeviceDynamicRenderingFeaturesKHR.calloc(stack).sType$Default()
+                            .dynamicRendering(true).pNext(featureChain).address();
+                }
+                if (synchronization2) {
+                    featureChain = VkPhysicalDeviceSynchronization2FeaturesKHR.calloc(stack).sType$Default()
+                            .synchronization2(true).pNext(featureChain).address();
+                }
             }
             if (vertexAttributeDivisor) {
                 featureChain = VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT.calloc(stack).sType$Default()
                         .vertexAttributeInstanceRateDivisor(true).pNext(featureChain).address();
             }
-            boolean sync2ExtPath = synchronization2 && !forceLegacyRenderPass();
-            int extensionCount = 1 + (pushDescriptors ? 1 : 0) + (dynamicRendering ? 3 : 0)
+            boolean dynamicExtPath = wantDynamic && !dynamicRenderingCore;
+            int dynamicExtCount = dynamicExtPath
+                    ? 1 + (enabledExtensions.contains(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME) ? 1 : 0)
+                        + (enabledExtensions.contains(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME) ? 1 : 0)
+                    : 0;
+            boolean sync2ExtPath = synchronization2 && !synchronization2Core && !forceLegacyRenderPass();
+            int extensionCount = 1 + (pushDescriptors ? 1 : 0) + dynamicExtCount
                     + (sync2ExtPath ? 1 : 0)
                     + (vertexAttributeDivisor ? 1 : 0);
             PointerBuffer extensionNames = stack.mallocPointer(extensionCount);
             extensionNames.put(stack.UTF8(VK_KHR_SWAPCHAIN_EXTENSION_NAME));
             if (pushDescriptors) extensionNames.put(stack.UTF8(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME));
-            if (dynamicRendering && !forceLegacyRenderPass()) {
+            if (dynamicExtPath) {
                 extensionNames.put(stack.UTF8(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME));
-                extensionNames.put(stack.UTF8(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME));
-                extensionNames.put(stack.UTF8(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME));
+                if (enabledExtensions.contains(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME)) {
+                    extensionNames.put(stack.UTF8(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME));
+                }
+                if (enabledExtensions.contains(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME)) {
+                    extensionNames.put(stack.UTF8(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME));
+                }
             }
             if (sync2ExtPath) extensionNames.put(stack.UTF8(SYNC2_EXTENSION));
             if (vertexAttributeDivisor) extensionNames.put(stack.UTF8(VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME));
@@ -783,6 +873,18 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     }
 
     int maxDrawIndirectCount() { return maxDrawIndirectCount; }
+
+    /** sync2 是否以核心 1.3 能力启用（而不是扩展）。 */
+    boolean synchronization2Core() { return synchronization2Core; }
+
+    boolean dynamicRenderingCore() { return dynamicRenderingCore; }
+
+    /** 版本级：设备报多少就用多少（下限 1.1、上限 1.4）。 */
+    boolean core13() { return featureLevel >= API_1_3; }
+
+    int featureLevel() { return featureLevel; }
+
+    int probedApiVersion() { return probedApiVersion; }
     boolean fillModeNonSolid() { return fillModeNonSolid; }
     boolean multiDrawIndirect() { return multiDrawIndirect; }
     boolean drawIndirectFirstInstance() { return drawIndirectFirstInstance; }

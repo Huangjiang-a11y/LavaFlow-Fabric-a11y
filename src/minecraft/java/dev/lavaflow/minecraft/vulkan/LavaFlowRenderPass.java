@@ -292,7 +292,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             }
         }
         seqDraws = 0;
-        if (context.dynamicRendering()) vkCmdEndRenderingKHR(encoder.commandBuffer());
+        if (context.dynamicRendering()) cmdEndRendering(encoder.commandBuffer());
         else vkCmdEndRenderPass(encoder.commandBuffer());
         encoder.endTimedPass(timedPass);
         timedPass = -1;
@@ -328,6 +328,17 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     }
 
     /** The frontend's name for this pass, used as the key of the per-pass GPU breakdown. */
+    /** 核心 1.3 与扩展 1.1 是两个入口名；实例按 1.1 创建时核心名字不会被导出，函数指针是 null。 */
+    private void cmdBeginRendering(VkCommandBuffer commandBuffer, VkRenderingInfo info) {
+        if (context.core13()) org.lwjgl.vulkan.VK13.vkCmdBeginRendering(commandBuffer, info);
+        else vkCmdBeginRenderingKHR(commandBuffer, info);
+    }
+
+    private void cmdEndRendering(VkCommandBuffer commandBuffer) {
+        if (context.core13()) org.lwjgl.vulkan.VK13.vkCmdEndRendering(commandBuffer);
+        else vkCmdEndRenderingKHR(commandBuffer);
+    }
+
     private String passLabel() {
         var label = descriptor.label();
         String value = label == null ? null : label.get();
@@ -373,7 +384,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         rendering.renderArea().offset().set(area.x(), area.y());
         rendering.renderArea().extent().set(area.width(), area.height());
         if (depthAttachment != null) rendering.pDepthAttachment(depthAttachment);
-        vkCmdBeginRenderingKHR(encoder.commandBuffer(), rendering);
+        cmdBeginRendering(encoder.commandBuffer(), rendering);
     }
 
     private void beginLegacy(MemoryStack stack, boolean resume) {
@@ -475,7 +486,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      */
     private void splitPassForBufferBarrier() {
         LavaFlowFrameStats.passSplit();
-        if (context.dynamicRendering()) vkCmdEndRenderingKHR(encoder.commandBuffer());
+        if (context.dynamicRendering()) cmdEndRendering(encoder.commandBuffer());
         else vkCmdEndRenderPass(encoder.commandBuffer());
         // 先标记关闭：记到通道外那一侧，flushBufferWriteBarrier 才会用 ALL_COMMANDS 而不是通道内那套。
         encoder.markRenderPassClosed();
@@ -498,7 +509,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      */
     private void splitForSampledTransitions(List<LavaFlowGpuTexture> sampled) {
         LavaFlowFrameStats.passSplit();
-        if (context.dynamicRendering()) vkCmdEndRenderingKHR(encoder.commandBuffer());
+        if (context.dynamicRendering()) cmdEndRendering(encoder.commandBuffer());
         else vkCmdEndRenderPass(encoder.commandBuffer());
         encoder.transitionBatchBegin();
         try {
