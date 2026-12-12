@@ -642,11 +642,33 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                             + "variablePointers={2}, storageBuffer16BitAccess={3}",
                     vulkan11.shaderDrawParameters(), vulkan11.multiview(), vulkan11.variablePointers(),
                     vulkan11.storageBuffer16BitAccess());
+            // 分两次单独查，别把它们挂进同一条链：两者的 sType 相同，链在一起是非法结构，而"只填一个"
+            // 的驱动到底是哪一个，只有分开问才看得出来。日志里两个值都打出来。
+            boolean coreDynamicFeature = false;
+            boolean khrDynamicFeature = false;
+            if (core13) {
+                VkPhysicalDeviceVulkan13Features probeCore = VkPhysicalDeviceVulkan13Features.calloc(stack)
+                        .sType$Default();
+                VkPhysicalDeviceFeatures2 coreQuery = VkPhysicalDeviceFeatures2.calloc(stack)
+                        .sType$Default().pNext(probeCore.address());
+                org.lwjgl.vulkan.VK11.vkGetPhysicalDeviceFeatures2(candidate, coreQuery);
+                coreDynamicFeature = probeCore.dynamicRendering();
+            }
+            if (extensions.contains(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME)) {
+                VkPhysicalDeviceDynamicRenderingFeaturesKHR probeKhr =
+                        VkPhysicalDeviceDynamicRenderingFeaturesKHR.calloc(stack).sType$Default();
+                VkPhysicalDeviceFeatures2 khrQuery = VkPhysicalDeviceFeatures2.calloc(stack)
+                        .sType$Default().pNext(probeKhr.address());
+                org.lwjgl.vulkan.VK11.vkGetPhysicalDeviceFeatures2(candidate, khrQuery);
+                khrDynamicFeature = probeKhr.dynamicRendering();
+            }
+            LOGGER.log(System.Logger.Level.INFO,
+                    "LavaFlow dynamic rendering probe: core13Features={0}, khrFeatures={1}",
+                    coreDynamicFeature, khrDynamicFeature);
             return new DeviceCapabilities(apiVersion, effectiveApiVersion,
                     extensions.contains(VK_KHR_SWAPCHAIN_EXTENSION_NAME),
                     extensions.contains(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME),
-                    vulkan13 != null ? vulkan13.dynamicRendering()
-                            : dynamicFeatures != null && dynamicFeatures.dynamicRendering(),
+                    coreDynamicFeature || khrDynamicFeature,
                     dynamicCore,
                     core.fillModeNonSolid(), core.multiDrawIndirect(), core.drawIndirectFirstInstance(),
                     divisorFeatures != null && divisorFeatures.vertexAttributeInstanceRateDivisor(),
