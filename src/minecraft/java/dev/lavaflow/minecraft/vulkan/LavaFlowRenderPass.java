@@ -690,7 +690,8 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         return false;
     }
 
-    private String passLabel() {
+    /** 包内可见：编码器要在通道泄漏时把名字打出来。 */
+    String passLabel() {
         var label = descriptor.label();
         String value = label == null ? null : label.get();
         return value == null || value.isEmpty() ? "unnamed" : value;
