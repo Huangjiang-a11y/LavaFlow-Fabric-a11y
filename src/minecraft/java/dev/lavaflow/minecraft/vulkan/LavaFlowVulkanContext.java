@@ -72,6 +72,8 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     private long maxMemoryAllocationSize;
     private boolean pushDescriptors;
     private boolean dynamicRendering;
+    /** 动态渲染是该设备的核心能力（Vulkan 1.3）而非扩展，启用时不能把扩展名塞进列表。 */
+    private boolean dynamicRenderingCore;
     private boolean fillModeNonSolid;
     private boolean multiDrawIndirect;
     private boolean drawIndirectFirstInstance;
@@ -93,6 +95,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     private final List<String> validationMessages = Collections.synchronizedList(new ArrayList<>());
 
     private record DeviceCapabilities(boolean swapchain, boolean pushDescriptors, boolean dynamicRendering,
+                                      boolean dynamicRenderingCore,
                                       boolean fillModeNonSolid, boolean multiDrawIndirect,
                                       boolean drawIndirectFirstInstance,
                                       boolean vertexAttributeDivisor, Set<String> extensions) {}
@@ -404,6 +407,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             if (selectedCapabilities != null) {
                 pushDescriptors = selectedCapabilities.pushDescriptors();
                 dynamicRendering = selectedCapabilities.dynamicRendering();
+                dynamicRenderingCore = selectedCapabilities.dynamicRenderingCore();
                 fillModeNonSolid = selectedCapabilities.fillModeNonSolid();
                 multiDrawIndirect = selectedCapabilities.multiDrawIndirect();
                 drawIndirectFirstInstance = selectedCapabilities.drawIndirectFirstInstance();
@@ -556,9 +560,23 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 extensionProperties.free();
             }
 
-            boolean dynamicExtension = extensions.contains(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME)
-                    && extensions.contains(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME)
-                    && extensions.contains(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME);
+            // 1.2 起 renderpass2 / depth_stencil_resolve 是核心，1.3 起 dynamic rendering 也是核心：
+            // 进了核心的东西驱动不再列在扩展表里。以前只看扩展名，于是在 PanVK（apiVersion 1.3、
+            // 167 个扩展）上把动态渲染判成 false，整条后端退回 1.1 的旧渲染通路。
+            VkPhysicalDeviceProperties deviceProperties = VkPhysicalDeviceProperties.calloc(stack);
+            vkGetPhysicalDeviceProperties(candidate, deviceProperties);
+            int apiVersion = deviceProperties.apiVersion();
+            boolean core12 = apiVersion >= ((1 << 22) | (2 << 12));
+            boolean core13 = apiVersion >= ((1 << 22) | (3 << 12));
+            boolean dynamicCore = core13;
+            LOGGER.log(System.Logger.Level.INFO,
+                    "LavaFlow capability probe: apiVersion={0}.{1}.{2} core1.2={3} core1.3={4} dynamicRenderingCore={5}",
+                    apiVersion >>> 22, (apiVersion >>> 12) & 0x3FF, apiVersion & 0xFFF,
+                    core12, core13, dynamicCore);
+            boolean dynamicExtension = dynamicCore
+                    || (extensions.contains(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME)
+                    && (core12 || extensions.contains(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME))
+                    && (core12 || extensions.contains(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME)));
             boolean divisorExtension = extensions.contains(VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
             VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicFeatures = dynamicExtension
                     ? VkPhysicalDeviceDynamicRenderingFeaturesKHR.calloc(stack).sType$Default() : null;
@@ -600,6 +618,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     extensions.contains(VK_KHR_SWAPCHAIN_EXTENSION_NAME),
                     extensions.contains(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME),
                     dynamicFeatures != null && dynamicFeatures.dynamicRendering(),
+                    dynamicCore,
                     core.fillModeNonSolid(), core.multiDrawIndirect(), core.drawIndirectFirstInstance(),
                     divisorFeatures != null && divisorFeatures.vertexAttributeInstanceRateDivisor(),
                     Set.copyOf(extensions));
@@ -629,12 +648,15 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 featureChain = VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT.calloc(stack).sType$Default()
                         .vertexAttributeInstanceRateDivisor(true).pNext(featureChain).address();
             }
-            int extensionCount = 1 + (pushDescriptors ? 1 : 0) + (dynamicRendering ? 3 : 0)
+            int extensionCount = 1 + (pushDescriptors ? 1 : 0)
+                    + (dynamicRendering && !dynamicRenderingCore ? 3 : 0)
                     + (vertexAttributeDivisor ? 1 : 0);
             PointerBuffer extensionNames = stack.mallocPointer(extensionCount);
             extensionNames.put(stack.UTF8(VK_KHR_SWAPCHAIN_EXTENSION_NAME));
             if (pushDescriptors) extensionNames.put(stack.UTF8(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME));
-            if (dynamicRendering && !forceLegacyRenderPass()) {
+            // 核心化的能力不能再作为扩展启用（驱动不会列出它，启用一个不存在的扩展名会让
+            // vkCreateDevice 直接失败）。
+            if (dynamicRendering && !dynamicRenderingCore && !forceLegacyRenderPass()) {
                 extensionNames.put(stack.UTF8(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME));
                 extensionNames.put(stack.UTF8(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME));
                 extensionNames.put(stack.UTF8(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME));
