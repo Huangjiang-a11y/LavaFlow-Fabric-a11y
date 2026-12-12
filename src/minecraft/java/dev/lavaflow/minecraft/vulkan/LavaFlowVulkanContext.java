@@ -608,9 +608,11 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             VkPhysicalDeviceProperties deviceProperties = VkPhysicalDeviceProperties.calloc(stack);
             vkGetPhysicalDeviceProperties(candidate, deviceProperties);
             int apiVersion = deviceProperties.apiVersion();
-            // 支持的版本区间是 1.1 ~ 1.4：低于 1.1 的按 1.1 走（后端的下限就是 1.1），高于 1.4 的按 1.4 走，
-            // 免得未验证的更新版本把探测结果推向没走过的分支。
-            int effectiveApiVersion = Math.max(API_1_1, Math.min(apiVersion, API_1_4));
+            // 可用的版本级是 min(实例, 设备)：设备的 apiVersion 从实例继承，实例声明 1.1 时就只能用 1.1
+            // 的那套入口——驱动不会导出核心 1.3 的名字（vkCmdBeginRendering 一类），只有扩展名可用。
+            // Android 的 loader 只报到 1.1，所以这台设备永远走扩展路径，这一点绕不过去。
+            int effectiveApiVersion = Math.max(API_1_1,
+                    Math.min(Math.min(instanceApiVersion, apiVersion), API_1_4));
             boolean core12 = effectiveApiVersion >= API_1_2;
             boolean core13 = effectiveApiVersion >= API_1_3;
             boolean dynamicCore = core13;
@@ -621,10 +623,10 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     effectiveApiVersion >>> 22, (effectiveApiVersion >>> 12) & 0x3FF,
                     core12, core13, dynamicCore,
                     extensions.contains(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME));
-            boolean dynamicExtension = dynamicCore
-                    || (extensions.contains(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME)
-                    && (core12 || extensions.contains(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME))
-                    && (core12 || extensions.contains(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME)));
+            // 只看 VK_KHR_dynamic_rendering 本身。它的两个依赖（create_renderpass2、depth_stencil_resolve）
+            // 在 1.2 已进核心，驱动不再列出它们；要求扩展名齐全会在 PanVK 上永远打不开。
+            boolean dynamicExtension = dynamicCore || DYNAMIC_RENDERING_OPT_IN
+                    || extensions.contains(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
             boolean divisorExtension = extensions.contains(VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
             // 1.3 设备上驱动通常只填核心的 VkPhysicalDeviceVulkan13Features，不填 KHR 那个别名结构体
             // （两者 sType 相同，不能同时挂进链里）。只问 KHR 结构体会得到 dynamicRendering=false，
@@ -748,18 +750,27 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 featureChain = VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT.calloc(stack).sType$Default()
                         .vertexAttributeInstanceRateDivisor(true).pNext(featureChain).address();
             }
-            int extensionCount = 1 + (pushDescriptors ? 1 : 0)
-                    + (dynamicRendering && !dynamicRenderingCore ? 3 : 0)
+            // 扩展路径只需要 dynamic_rendering 本身；两个依赖扩展有就一并启用，没有就不提。
+            boolean dynamicExtPath = dynamicRendering && !dynamicRenderingCore && !forceLegacyRenderPass();
+            int dynamicExtCount = dynamicExtPath
+                    ? 1 + (enabledExtensions.contains(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME) ? 1 : 0)
+                        + (enabledExtensions.contains(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME) ? 1 : 0)
+                    : 0;
+            int extensionCount = 1 + (pushDescriptors ? 1 : 0) + dynamicExtCount
                     + (vertexAttributeDivisor ? 1 : 0);
             PointerBuffer extensionNames = stack.mallocPointer(extensionCount);
             extensionNames.put(stack.UTF8(VK_KHR_SWAPCHAIN_EXTENSION_NAME));
             if (pushDescriptors) extensionNames.put(stack.UTF8(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME));
             // 核心化的能力不能再作为扩展启用（驱动不会列出它，启用一个不存在的扩展名会让
             // vkCreateDevice 直接失败）。
-            if (dynamicRendering && !dynamicRenderingCore && !forceLegacyRenderPass()) {
+            if (dynamicExtPath) {
                 extensionNames.put(stack.UTF8(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME));
-                extensionNames.put(stack.UTF8(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME));
-                extensionNames.put(stack.UTF8(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME));
+                if (enabledExtensions.contains(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME)) {
+                    extensionNames.put(stack.UTF8(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME));
+                }
+                if (enabledExtensions.contains(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME)) {
+                    extensionNames.put(stack.UTF8(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME));
+                }
             }
             if (vertexAttributeDivisor) extensionNames.put(stack.UTF8(VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME));
             extensionNames.flip();
@@ -897,6 +908,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
      * <p>{@code -Dlavaflow.forceLegacyRenderPass=true} 仍然有效（它是 baselineDevice 的一部分），
      * 只是现在不再是"绕过默认路径"的那个开关。
      */
+    /** 仍然保留的强制开关：-Dlavaflow.dynamicRendering=true 在探测为否时也尝试启用。 */
     private static final boolean DYNAMIC_RENDERING_OPT_IN =
             Boolean.getBoolean("lavaflow.dynamicRendering");
 
@@ -916,8 +928,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
         // 1.3 核心设备默认走动态渲染：legacy 那条路每份通道都要建 VkRenderPass + VkFramebuffer，
         // 而现代驱动（PanVK 一类）是按动态渲染优化的。1.1 设备仍然留在旧通路——那里出过的
         // 半透明拉长三角形不是驱动的问题，是我们自己的布局记账和 VkRenderPass 的前提不一致。
-        return dynamicRendering && (dynamicRenderingCore || DYNAMIC_RENDERING_OPT_IN)
-                && !forceLegacyRenderPass();
+        return dynamicRendering && !forceLegacyRenderPass();
     }
     boolean fillModeNonSolid() { return fillModeNonSolid; }
     boolean multiDrawIndirect() { return multiDrawIndirect; }
