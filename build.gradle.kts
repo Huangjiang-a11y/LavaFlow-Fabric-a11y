@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "dev.lavaflow"
-version = "0.1.0-rc"
+version = "0.1.1-rc"
 
 val lwjglVersion = "3.4.3"
 val lwjglArch = System.getProperty("os.arch").lowercase()
