@@ -74,6 +74,15 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     private boolean dynamicRendering;
     /** 动态渲染是该设备的核心能力（Vulkan 1.3）而非扩展，启用时不能把扩展名塞进列表。 */
     private boolean dynamicRenderingCore;
+    /** 设备自报的 apiVersion 原始值，以及夹到 [1.1, 1.4] 之后的实际使用级别。 */
+    private int probedApiVersion;
+    private int featureLevel;
+
+    /** Vulkan 版本号编码：major << 22 | minor << 12 | patch。 */
+    private static final int API_1_1 = (1 << 22) | (1 << 12);
+    private static final int API_1_2 = (1 << 22) | (2 << 12);
+    private static final int API_1_3 = (1 << 22) | (3 << 12);
+    private static final int API_1_4 = (1 << 22) | (4 << 12);
     private boolean fillModeNonSolid;
     private boolean multiDrawIndirect;
     private boolean drawIndirectFirstInstance;
@@ -94,7 +103,8 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     private boolean validationEnabled;
     private final List<String> validationMessages = Collections.synchronizedList(new ArrayList<>());
 
-    private record DeviceCapabilities(boolean swapchain, boolean pushDescriptors, boolean dynamicRendering,
+    private record DeviceCapabilities(int apiVersion, int featureLevel,
+                                      boolean swapchain, boolean pushDescriptors, boolean dynamicRendering,
                                       boolean dynamicRenderingCore,
                                       boolean fillModeNonSolid, boolean multiDrawIndirect,
                                       boolean drawIndirectFirstInstance,
@@ -406,6 +416,8 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             }
             if (selectedCapabilities != null) {
                 pushDescriptors = selectedCapabilities.pushDescriptors();
+                probedApiVersion = selectedCapabilities.apiVersion();
+                featureLevel = selectedCapabilities.featureLevel();
                 dynamicRendering = selectedCapabilities.dynamicRendering();
                 dynamicRenderingCore = selectedCapabilities.dynamicRenderingCore();
                 fillModeNonSolid = selectedCapabilities.fillModeNonSolid();
@@ -566,13 +578,17 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             VkPhysicalDeviceProperties deviceProperties = VkPhysicalDeviceProperties.calloc(stack);
             vkGetPhysicalDeviceProperties(candidate, deviceProperties);
             int apiVersion = deviceProperties.apiVersion();
-            boolean core12 = apiVersion >= ((1 << 22) | (2 << 12));
-            boolean core13 = apiVersion >= ((1 << 22) | (3 << 12));
+            // 支持的版本区间是 1.1 ~ 1.4：低于 1.1 的按 1.1 走（后端的下限就是 1.1），高于 1.4 的按 1.4 走，
+            // 免得未验证的更新版本把探测结果推向没走过的分支。
+            int effectiveApiVersion = Math.max(API_1_1, Math.min(apiVersion, API_1_4));
+            boolean core12 = effectiveApiVersion >= API_1_2;
+            boolean core13 = effectiveApiVersion >= API_1_3;
             boolean dynamicCore = core13;
             LOGGER.log(System.Logger.Level.INFO,
-                    "LavaFlow capability probe: apiVersion={0}.{1}.{2} core1.2={3} core1.3={4} "
-                            + "dynamicRenderingCore={5} khrExt={6}",
+                    "LavaFlow capability probe: apiVersion={0}.{1}.{2} featureLevel={3}.{4} "
+                            + "core1.2={5} core1.3={6} dynamicRenderingCore={7} khrExt={8}",
                     apiVersion >>> 22, (apiVersion >>> 12) & 0x3FF, apiVersion & 0xFFF,
+                    effectiveApiVersion >>> 22, (effectiveApiVersion >>> 12) & 0x3FF,
                     core12, core13, dynamicCore,
                     extensions.contains(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME));
             boolean dynamicExtension = dynamicCore
@@ -626,7 +642,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                             + "variablePointers={2}, storageBuffer16BitAccess={3}",
                     vulkan11.shaderDrawParameters(), vulkan11.multiview(), vulkan11.variablePointers(),
                     vulkan11.storageBuffer16BitAccess());
-            return new DeviceCapabilities(
+            return new DeviceCapabilities(apiVersion, effectiveApiVersion,
                     extensions.contains(VK_KHR_SWAPCHAIN_EXTENSION_NAME),
                     extensions.contains(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME),
                     vulkan13 != null ? vulkan13.dynamicRendering()
@@ -816,6 +832,12 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
      */
     private static final boolean DYNAMIC_RENDERING_OPT_IN =
             Boolean.getBoolean("lavaflow.dynamicRendering");
+
+    /** 实际使用的 Vulkan 版本级别，夹在 1.1 ~ 1.4 之间。 */
+    int featureLevel() { return featureLevel; }
+
+    /** 设备自报的版本原始值（未夹取），只用于日志对照。 */
+    int probedApiVersion() { return probedApiVersion; }
 
     boolean dynamicRendering() {
         return dynamicRendering && DYNAMIC_RENDERING_OPT_IN && !forceLegacyRenderPass();
