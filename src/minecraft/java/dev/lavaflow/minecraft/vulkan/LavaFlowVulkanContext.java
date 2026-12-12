@@ -717,7 +717,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     core13 || extensions.contains(SYNC2_EXTENSION),
                     core13,
                     core.fillModeNonSolid(), core.multiDrawIndirect(),
-                    candidateProperties.limits().maxDrawIndirectCount(), core.drawIndirectFirstInstance(),
+                    properties.limits().maxDrawIndirectCount(), core.drawIndirectFirstInstance(),
                     divisorFeatures != null && divisorFeatures.vertexAttributeInstanceRateDivisor(),
                     Set.copyOf(extensions));
         }
