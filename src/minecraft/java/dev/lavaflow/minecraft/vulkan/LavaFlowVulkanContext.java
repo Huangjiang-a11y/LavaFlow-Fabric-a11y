@@ -92,6 +92,8 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     private static final int API_1_4 = (1 << 22) | (4 << 12);
     private boolean fillModeNonSolid;
     private boolean multiDrawIndirect;
+    /** 一次 vkCmdDrawIndexedIndirect 能带的批数上限；打包时按它夹取。 */
+    private int maxDrawIndirectCount = 1;
     private boolean drawIndirectFirstInstance;
     private boolean vertexAttributeDivisor;
     private Set<String> enabledExtensions = Set.of();
@@ -114,7 +116,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                                       boolean swapchain, boolean pushDescriptors, boolean dynamicRendering,
                                       boolean dynamicRenderingCore,
                                       boolean synchronization2, boolean synchronization2Core,
-                                      boolean fillModeNonSolid, boolean multiDrawIndirect,
+                                      boolean fillModeNonSolid, boolean multiDrawIndirect, int maxDrawIndirectCount,
                                       boolean drawIndirectFirstInstance,
                                       boolean vertexAttributeDivisor, Set<String> extensions) {}
 
@@ -432,6 +434,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 synchronization2Core = selectedCapabilities.synchronization2Core();
                 fillModeNonSolid = selectedCapabilities.fillModeNonSolid();
                 multiDrawIndirect = selectedCapabilities.multiDrawIndirect();
+                maxDrawIndirectCount = Math.max(1, selectedCapabilities.maxDrawIndirectCount());
                 drawIndirectFirstInstance = selectedCapabilities.drawIndirectFirstInstance();
                 vertexAttributeDivisor = selectedCapabilities.vertexAttributeDivisor();
                 enabledExtensions = selectedCapabilities.extensions();
@@ -713,7 +716,8 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     dynamicCore,
                     core13 || extensions.contains(SYNC2_EXTENSION),
                     core13,
-                    core.fillModeNonSolid(), core.multiDrawIndirect(), core.drawIndirectFirstInstance(),
+                    core.fillModeNonSolid(), core.multiDrawIndirect(),
+                    candidateProperties.limits().maxDrawIndirectCount(), core.drawIndirectFirstInstance(),
                     divisorFeatures != null && divisorFeatures.vertexAttributeInstanceRateDivisor(),
                     Set.copyOf(extensions));
         }
@@ -969,6 +973,9 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     }
     boolean fillModeNonSolid() { return fillModeNonSolid; }
     boolean multiDrawIndirect() { return multiDrawIndirect; }
+
+    /** 一次 indirect 绘制最多能带几批（没有这个扩展的设备只有 1）。 */
+    int maxDrawIndirectCount() { return maxDrawIndirectCount; }
     boolean drawIndirectFirstInstance() { return drawIndirectFirstInstance; }
     boolean vertexAttributeDivisor() { return vertexAttributeDivisor; }
     Set<String> enabledExtensions() { return enabledExtensions; }

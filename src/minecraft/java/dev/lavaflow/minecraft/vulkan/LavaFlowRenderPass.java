@@ -69,8 +69,8 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      */
     private static final boolean SAMPLED_HANDOFF = !Boolean.getBoolean("lavaflow.noSampledHandoff");
     /**
-     * 把 multiDrawIndexed 收到的一批记录包成一条 {@code vkCmdDrawIndexedIndirect}。默认关，用
-     * {@code -Dlavaflow.packMultiDraw=true} 打开，且只在设备启用了 multiDrawIndirect 时才会走。
+     * 打包开关：设备报了 multiDrawIndirect 就默认开（扩展能力就是"能用就用"），
+     * {@code -Dlavaflow.packMultiDraw=false} 可单独关掉做 A/B，true 可强制开。
      *
      * <p>真机实测（Mali-G76，驱动 19.0.0）：该设备 {@code limits.maxDrawIndirectCount=1}，强制下发
      * count>1 时只执行第一批，地形大面积缺块（日志 {@code multiDraw pack ENGAGED: first batch 14
@@ -84,9 +84,17 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      * 是谁的功劳；这里只换发送方式，记录格式仍是调用方给的 CPU 数组。参数缓冲走 device-local
      * （见 {@code TransientMemory.uploadGpu}），不是映射内存——后者才是"GPU 每条跨总线读一次"的来源。
      */
-    private static final boolean PACK_MULTIDRAW = Boolean.getBoolean("lavaflow.packMultiDraw");
+    private static final Boolean PACK_MULTIDRAW_OVERRIDE =
+            System.getProperty("lavaflow.packMultiDraw") == null ? null
+                    : Boolean.valueOf(System.getProperty("lavaflow.packMultiDraw"));
     /** 打包路径是否走过，以及走过多少：没有这条日志，"地形没坏"可能只是这条路径没被调用。 */
     private static volatile boolean PACK_LOGGED;
+
+    /** 设备支持就打包；没有这个能力时打包本身是非法下发的。 */
+    private boolean packMultiDraw() {
+        if (PACK_MULTIDRAW_OVERRIDE != null) return PACK_MULTIDRAW_OVERRIDE;
+        return context.multiDrawIndirect() && context.maxDrawIndirectCount() > 1;
+    }
     static long PACK_BATCHES;
     static long PACK_RECORDS;
     /** 打包参数用的直接内存，按需增长后复用：一帧里可能被几批分别用到。 */
@@ -1469,7 +1477,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         // 只有设备真的启用了 multiDrawIndirect 才打包：未启用时 count>1 的 vkCmdDrawIndexedIndirect
         // 按规范非法（drawCount 必须为 1），驱动"照做"是运气不是保证。Mali-G76 上报的就是 false，
         // 见真机日志 "device core features: multiDrawIndirect=false"。
-        if (PACK_MULTIDRAW && drawCount > 1 && context.multiDrawIndirect()) {
+        if (packMultiDraw() && drawCount > 1 && context.multiDrawIndirect()) {
             packAndDrawIndirect(commandBuffer, indexInfo, instanceCount, firstInstance, drawCount);
             return;
         }
@@ -1584,8 +1592,18 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         MemoryUtil.memCopy(MemoryUtil.memAddress(packedCommands), MemoryUtil.memAddress(parameters.data()),
                 packedCommands.remaining());
         GpuBufferSlice slice = parameters.slice();
-        vkCmdDrawIndexedIndirect(commandBuffer, ((LavaFlowGpuBuffer) slice.buffer()).handle(),
-                slice.offset(), packed, VkDrawIndexedIndirectCommand.SIZEOF);
+        // 一次 indirect 最多带 limits.maxDrawIndirectCount 条；超了就按上限切开分几条发。
+        // PanVK 报 65535，Mali 那台报 1（那种设备根本不会走到这里，多绘制特性是 false）。
+        long handle = ((LavaFlowGpuBuffer) slice.buffer()).handle();
+        int maxBatch = Math.max(1, context.maxDrawIndirectCount());
+        int emitted = 0;
+        while (emitted < packed) {
+            int chunk = Math.min(packed - emitted, maxBatch);
+            vkCmdDrawIndexedIndirect(commandBuffer, handle,
+                    slice.offset() + (long) emitted * VkDrawIndexedIndirectCommand.SIZEOF,
+                    chunk, VkDrawIndexedIndirectCommand.SIZEOF);
+            emitted += chunk;
+        }
         LavaFlowFrameStats.indirectNative(packed);
     }
 
