@@ -53,7 +53,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private final java.util.List<PendingTransition> pendingTransitionsOut = new java.util.ArrayList<>(16);
     private boolean transitionBatching;
     /** 本帧是否已经为拷贝发过 WAR 屏障（见 LavaFlowSync.COPY_WAR_BARRIER）。 */
-    private boolean bufferWriteBarrierPending;
+    private boolean warBarrierDoneThisFrame;
     /** sync2 入口第一次被用到时打一行；失败过就整帧改走老入口。 */
     private boolean sync2Used;
     private boolean sync2Failed;
