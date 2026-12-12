@@ -114,12 +114,12 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
         if (context.dynamicRendering()) backendExtensions.add("VK_KHR_dynamic_rendering");
         if (context.vertexAttributeDivisor()) backendExtensions.add("VK_EXT_vertex_attribute_divisor");
         LOGGER.log(System.Logger.Level.INFO,
-                "Vulkan capabilities: dynamicRendering={0}, pushDescriptors={1}, multiDrawIndirect={2}, "
-                        + "nonZeroFirstInstance={3}, "
-                        + "fillModeNonSolid={4}, vertexAttributeDivisor={5}, "
-                        + "rawLimits.maxDrawIndirectCount={6}",
-                context.dynamicRendering(), context.pushDescriptors(), context.multiDrawIndirect(),
-                context.drawIndirectFirstInstance(),
+                "Vulkan capabilities: dynamicRendering={0}, synchronization2={1} (core=false), "
+                        + "pushDescriptors={2}, multiDrawIndirect={3}, nonZeroFirstInstance={4}, "
+                        + "fillModeNonSolid={5}, vertexAttributeDivisor={6}, "
+                        + "rawLimits.maxDrawIndirectCount={7}",
+                context.dynamicRendering(), context.synchronization2(), context.pushDescriptors(),
+                context.multiDrawIndirect(), context.drawIndirectFirstInstance(),
                 context.fillModeNonSolid(), context.vertexAttributeDivisor(),
                 limits.maxDrawIndirectCount());
         deviceInfo = new DeviceInfo(context.deviceName(), vendorName(context.properties().vendorID()),
