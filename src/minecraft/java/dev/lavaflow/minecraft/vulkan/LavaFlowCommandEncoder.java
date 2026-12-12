@@ -846,8 +846,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                         .srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT).dstAccessMask(destinationAccess)
                         .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                         .buffer(buffer(destination).handle()).offset(destination.offset()).size(source.length());
-                vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                        destinationStages, 0, null, barrier, null);
+                pipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, destinationStages, stack,
+                        null, barrier, null);
             } else if (LavaFlowSync.COPY_BARRIER_EAGER && !renderPassOpen) {
                 // 4c0a957 的写法：每笔拷贝后立刻一条官方全局屏障。不推断、不记账、不延迟。
                 // 通道外的 ALL_COMMANDS 合法；通道内不许用它（VUID 07892 只允许图形阶段），
@@ -945,13 +945,76 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, handle, index);
     }
 
+    /**
+     * 发一条屏障。有 synchronization2 就换成 {@code vkCmdPipelineBarrier2}，否则走 1.1 的老入口。
+     *
+     * <p>结构体是 1:1 转换的：阶段与访问位在 1.1 与 sync2 之间取值相同，这里只搬运，不改语义。
+     * 入口按"核心还是扩展"选——实例被 loader 限在 1.1 时，核心 1.3 的名字不会被导出，
+     * 调过去就是空指针（动态渲染那边已经踩过一次）。
+     */
+    private void pipelineBarrier(int srcStage, int dstStage, MemoryStack stack,
+                                 VkMemoryBarrier.Buffer memory,
+                                 VkBufferMemoryBarrier.Buffer buffers,
+                                 VkImageMemoryBarrier.Buffer images) {
+        if (!context.synchronization2()) {
+            vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, memory, buffers, images);
+            return;
+        }
+        VkDependencyInfoKHR dependency = VkDependencyInfoKHR.calloc(stack).sType$Default();
+        if (memory != null && memory.capacity() > 0) {
+            VkMemoryBarrier2KHR.Buffer converted = VkMemoryBarrier2KHR.calloc(memory.capacity(), stack);
+            for (int i = 0; i < memory.capacity(); i++) {
+                converted.get(i).sType$Default()
+                        .srcStageMask(srcStage).dstStageMask(dstStage)
+                        .srcAccessMask(memory.get(i).srcAccessMask())
+                        .dstAccessMask(memory.get(i).dstAccessMask());
+            }
+            dependency.pMemoryBarriers(converted);
+        }
+        if (buffers != null && buffers.capacity() > 0) {
+            VkBufferMemoryBarrier2KHR.Buffer converted = VkBufferMemoryBarrier2KHR.calloc(buffers.capacity(), stack);
+            for (int i = 0; i < buffers.capacity(); i++) {
+                VkBufferMemoryBarrier source = buffers.get(i);
+                converted.get(i).sType$Default()
+                        .srcStageMask(srcStage).dstStageMask(dstStage)
+                        .srcAccessMask(source.srcAccessMask()).dstAccessMask(source.dstAccessMask())
+                        .srcQueueFamilyIndex(source.srcQueueFamilyIndex())
+                        .dstQueueFamilyIndex(source.dstQueueFamilyIndex())
+                        .buffer(source.buffer()).offset(source.offset()).size(source.size());
+            }
+            dependency.pBufferMemoryBarriers(converted);
+        }
+        if (images != null && images.capacity() > 0) {
+            VkImageMemoryBarrier2KHR.Buffer converted = VkImageMemoryBarrier2KHR.calloc(images.capacity(), stack);
+            for (int i = 0; i < images.capacity(); i++) {
+                VkImageMemoryBarrier source = images.get(i);
+                converted.get(i).sType$Default()
+                        .srcStageMask(srcStage).dstStageMask(dstStage)
+                        .srcAccessMask(source.srcAccessMask()).dstAccessMask(source.dstAccessMask())
+                        .oldLayout(source.oldLayout()).newLayout(source.newLayout())
+                        .srcQueueFamilyIndex(source.srcQueueFamilyIndex())
+                        .dstQueueFamilyIndex(source.dstQueueFamilyIndex())
+                        .image(source.image());
+                converted.get(i).subresourceRange()
+                        .aspectMask(source.subresourceRange().aspectMask())
+                        .baseMipLevel(source.subresourceRange().baseMipLevel())
+                        .levelCount(source.subresourceRange().levelCount())
+                        .baseArrayLayer(source.subresourceRange().baseArrayLayer())
+                        .layerCount(source.subresourceRange().layerCount());
+            }
+            dependency.pImageMemoryBarriers(converted);
+        }
+        if (context.synchronization2Core()) org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(commandBuffer, dependency);
+        else org.lwjgl.vulkan.KHRSynchronization2.vkCmdPipelineBarrier2KHR(commandBuffer, dependency);
+    }
+
     /** 只发不记统计：全局屏障的公共部分。 */
     private void globalBarrier(MemoryStack stack) {
         VkMemoryBarrier.Buffer barrier = VkMemoryBarrier.calloc(1, stack).sType$Default()
                 .srcAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT)
                 .dstAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
-        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, barrier, null, null);
+        pipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                stack, barrier, null, null);
     }
 
     private void memoryBarrier(MemoryStack stack) {
@@ -1028,7 +1091,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 }
                 // Create a proper slice for this group (Vulkan requires position=0, limit=count)
                 VkImageMemoryBarrier.Buffer groupBarriers = allBarriers.slice(barrierIdx - group.size(), group.size());
-                vkCmdPipelineBarrier(commandBuffer, srcStages.get(g), dstStages.get(g), 0, null, null, groupBarriers);
+                pipelineBarrier(srcStages.get(g), dstStages.get(g), stack, null, null, groupBarriers);
                 LavaFlowFrameStats.barrierRecorded();
             }
             allBarriers.free();
@@ -1056,10 +1119,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             memBuf.get(0).sType$Default()
                     .srcAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT)
                     .dstAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
-            vkCmdPipelineBarrier(commandBuffer,
-                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                    0, memBuf, null, null);
+            pipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    stack, memBuf, null, null);
             LavaFlowFrameStats.barrierRecorded();
             LavaFlowFrameStats.copyBarrierRecorded();
             pendingBufferWriteBarriersOut = 0;
@@ -1122,7 +1183,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 barriers.get(i).dstAccessMask(destinationAccessForLayout(pt.targetLayout));
             }
             barriers.flip();
-            vkCmdPipelineBarrier(commandBuffer, srcStages.get(g), dstStages.get(g), 0, null, null, barriers);
+            pipelineBarrier(srcStages.get(g), dstStages.get(g), stack, null, null, barriers);
             LavaFlowFrameStats.barrierRecorded();
         }
 
@@ -1181,7 +1242,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 barriers.get(i).dstAccessMask(destinationAccessForLayout(pt.targetLayout));
             }
             barriers.flip();
-            vkCmdPipelineBarrier(commandBuffer, srcStages.get(g), dstStages.get(g), 0, null, null, barriers);
+            pipelineBarrier(srcStages.get(g), dstStages.get(g), stack, null, null, barriers);
             LavaFlowFrameStats.barrierRecorded();
         }
 
