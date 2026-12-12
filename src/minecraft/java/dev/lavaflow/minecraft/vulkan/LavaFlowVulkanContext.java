@@ -269,7 +269,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             VkApplicationInfo app = VkApplicationInfo.calloc(stack).sType$Default()
                     .pApplicationName(stack.UTF8("LavaFlow")).applicationVersion(VK_MAKE_VERSION(0, 1, 0))
                     .pEngineName(stack.UTF8("LavaFlow")).engineVersion(VK_MAKE_VERSION(0, 1, 0))
-                    .apiVersion(VK_API_VERSION_1_1);
+                    .apiVersion(instanceApiVersion());
             VkInstanceCreateInfo info = VkInstanceCreateInfo.calloc(stack).sType$Default()
                     .pApplicationInfo(app).ppEnabledExtensionNames(enabledExtensions);
             if (validation) {
@@ -518,6 +518,35 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             }
             maxMemoryAllocationSize = reported;
         }
+    }
+
+    /**
+     * 实例声明的 Vulkan 版本。
+     *
+     * <p>这个值决定了驱动会填哪一档的特性结构体：实例按 1.1 创建时，问 {@code
+     * VkPhysicalDeviceVulkan13Features} 只会拿回全 false，跟设备支持不支持无关。以前固定写
+     * {@code VK_API_VERSION_1_1}，于是在 PanVK（设备报 1.3.368）上永远看不到动态渲染。
+     *
+     * <p>区间是 1.1 ~ 1.4：低于 1.1 没有可用的 1.1 特性（后端下限），高于 1.4 的版本没验证过，
+     * 不把探测推向没走过的分支。
+     */
+    private static int instanceApiVersion() {
+        int loader = VK_API_VERSION_1_1;
+        try (MemoryStack stack = stackPush()) {
+            IntBuffer version = stack.mallocInt(1);
+            if (org.lwjgl.vulkan.VK11.vkEnumerateInstanceVersion(version) == VK_SUCCESS) {
+                int reported = version.get(0);
+                if (reported > 0) loader = reported;
+            }
+        } catch (Throwable ignored) {
+            // 1.1 之前的 loader 没有这个入口；下限本来就是 1.1。
+        }
+        int effective = Math.max(API_1_1, Math.min(loader, API_1_4));
+        System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
+                "[vulkan] 实例 API 版本：loader 报 {0}.{1}.{2}，实际使用 {3}.{4}",
+                loader >>> 22, (loader >>> 12) & 0x3FF, loader & 0xFFF,
+                effective >>> 22, (effective >>> 12) & 0x3FF);
+        return effective;
     }
 
     /**
