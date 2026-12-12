@@ -1002,58 +1002,103 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                               VkMemoryBarrier.Buffer memory,
                               VkBufferMemoryBarrier.Buffer buffers,
                               VkImageMemoryBarrier.Buffer images) {
-        VkDependencyInfoKHR dependency = VkDependencyInfoKHR.calloc(stack).sType$Default();
-        if (memory != null && memory.capacity() > 0) {
-            VkMemoryBarrier2KHR.Buffer converted = VkMemoryBarrier2KHR.calloc(memory.capacity(), stack);
-            for (int i = 0; i < memory.capacity(); i++) {
-                converted.get(i).sType$Default()
-                        .srcStageMask(srcStage).dstStageMask(dstStage)
-                        .srcAccessMask(memory.get(i).srcAccessMask())
-                        .dstAccessMask(memory.get(i).dstAccessMask());
+        // 线程栈只有 64 KiB。首次载入图集时一次要转 5000+ 条图片屏障，结构体一换大就撑爆——
+        // 那是 OutOfMemoryError（Error），会把解码器状态留在半截。所以超过阈值就改用原生堆。
+        int imageCount = images == null ? 0 : images.capacity();
+        int bufferCount = buffers == null ? 0 : buffers.capacity();
+        int memoryCount = memory == null ? 0 : memory.capacity();
+        long bytes = (long) VkImageMemoryBarrier2KHR.SIZEOF * imageCount
+                + (long) VkBufferMemoryBarrier2KHR.SIZEOF * bufferCount
+                + (long) VkMemoryBarrier2KHR.SIZEOF * memoryCount
+                + VkDependencyInfoKHR.SIZEOF;
+        boolean offStack = bytes > 24576;
+        long heapDependency = 0;
+        long heapMemory = 0;
+        long heapBuffers = 0;
+        long heapImages = 0;
+        try {
+            VkDependencyInfoKHR dependency;
+            VkMemoryBarrier2KHR.Buffer memoryBarriers = null;
+            VkBufferMemoryBarrier2KHR.Buffer bufferBarriers = null;
+            VkImageMemoryBarrier2KHR.Buffer imageBarriers = null;
+            if (offStack) {
+                heapDependency = MemoryUtil.nmemCalloc(1, VkDependencyInfoKHR.SIZEOF);
+                dependency = VkDependencyInfoKHR.create(heapDependency, 1).sType$Default();
+            } else {
+                dependency = VkDependencyInfoKHR.calloc(stack).sType$Default();
             }
-            dependency.pMemoryBarriers(converted);
-        }
-        if (buffers != null && buffers.capacity() > 0) {
-            VkBufferMemoryBarrier2KHR.Buffer converted = VkBufferMemoryBarrier2KHR.calloc(buffers.capacity(), stack);
-            for (int i = 0; i < buffers.capacity(); i++) {
-                VkBufferMemoryBarrier source = buffers.get(i);
-                converted.get(i).sType$Default()
-                        .srcStageMask(srcStage).dstStageMask(dstStage)
-                        .srcAccessMask(source.srcAccessMask()).dstAccessMask(source.dstAccessMask())
-                        .srcQueueFamilyIndex(source.srcQueueFamilyIndex())
-                        .dstQueueFamilyIndex(source.dstQueueFamilyIndex())
-                        .buffer(source.buffer()).offset(source.offset()).size(source.size());
+            if (memoryCount > 0) {
+                if (offStack) {
+                    heapMemory = MemoryUtil.nmemCalloc(memoryCount, VkMemoryBarrier2KHR.SIZEOF);
+                    memoryBarriers = VkMemoryBarrier2KHR.create(heapMemory, memoryCount);
+                } else {
+                    memoryBarriers = VkMemoryBarrier2KHR.calloc(memoryCount, stack);
+                }
+                for (int i = 0; i < memoryCount; i++) {
+                    memoryBarriers.get(i).sType$Default()
+                            .srcStageMask(srcStage).dstStageMask(dstStage)
+                            .srcAccessMask(memory.get(i).srcAccessMask())
+                            .dstAccessMask(memory.get(i).dstAccessMask());
+                }
+                dependency.pMemoryBarriers(memoryBarriers);
             }
-            dependency.pBufferMemoryBarriers(converted);
-        }
-        if (images != null && images.capacity() > 0) {
-            VkImageMemoryBarrier2KHR.Buffer converted = VkImageMemoryBarrier2KHR.calloc(images.capacity(), stack);
-            for (int i = 0; i < images.capacity(); i++) {
-                VkImageMemoryBarrier source = images.get(i);
-                converted.get(i).sType$Default()
-                        .srcStageMask(srcStage).dstStageMask(dstStage)
-                        .srcAccessMask(source.srcAccessMask()).dstAccessMask(source.dstAccessMask())
-                        .oldLayout(source.oldLayout()).newLayout(source.newLayout())
-                        .srcQueueFamilyIndex(source.srcQueueFamilyIndex())
-                        .dstQueueFamilyIndex(source.dstQueueFamilyIndex())
-                        .image(source.image());
-                VkImageSubresourceRange range = source.subresourceRange();
-                converted.get(i).subresourceRange()
-                        .aspectMask(range.aspectMask())
-                        .baseMipLevel(range.baseMipLevel())
-                        .levelCount(range.levelCount())
-                        .baseArrayLayer(range.baseArrayLayer())
-                        .layerCount(range.layerCount());
+            if (bufferCount > 0) {
+                if (offStack) {
+                    heapBuffers = MemoryUtil.nmemCalloc(bufferCount, VkBufferMemoryBarrier2KHR.SIZEOF);
+                    bufferBarriers = VkBufferMemoryBarrier2KHR.create(heapBuffers, bufferCount);
+                } else {
+                    bufferBarriers = VkBufferMemoryBarrier2KHR.calloc(bufferCount, stack);
+                }
+                for (int i = 0; i < bufferCount; i++) {
+                    VkBufferMemoryBarrier source = buffers.get(i);
+                    bufferBarriers.get(i).sType$Default()
+                            .srcStageMask(srcStage).dstStageMask(dstStage)
+                            .srcAccessMask(source.srcAccessMask()).dstAccessMask(source.dstAccessMask())
+                            .srcQueueFamilyIndex(source.srcQueueFamilyIndex())
+                            .dstQueueFamilyIndex(source.dstQueueFamilyIndex())
+                            .buffer(source.buffer()).offset(source.offset()).size(source.size());
+                }
+                dependency.pBufferMemoryBarriers(bufferBarriers);
             }
-            dependency.pImageMemoryBarriers(converted);
+            if (imageCount > 0) {
+                if (offStack) {
+                    heapImages = MemoryUtil.nmemCalloc(imageCount, VkImageMemoryBarrier2KHR.SIZEOF);
+                    imageBarriers = VkImageMemoryBarrier2KHR.create(heapImages, imageCount);
+                } else {
+                    imageBarriers = VkImageMemoryBarrier2KHR.calloc(imageCount, stack);
+                }
+                for (int i = 0; i < imageCount; i++) {
+                    VkImageMemoryBarrier source = images.get(i);
+                    imageBarriers.get(i).sType$Default()
+                            .srcStageMask(srcStage).dstStageMask(dstStage)
+                            .srcAccessMask(source.srcAccessMask()).dstAccessMask(source.dstAccessMask())
+                            .oldLayout(source.oldLayout()).newLayout(source.newLayout())
+                            .srcQueueFamilyIndex(source.srcQueueFamilyIndex())
+                            .dstQueueFamilyIndex(source.dstQueueFamilyIndex())
+                            .image(source.image());
+                    VkImageSubresourceRange range = source.subresourceRange();
+                    imageBarriers.get(i).subresourceRange()
+                            .aspectMask(range.aspectMask())
+                            .baseMipLevel(range.baseMipLevel())
+                            .levelCount(range.levelCount())
+                            .baseArrayLayer(range.baseArrayLayer())
+                            .layerCount(range.layerCount());
+                }
+                dependency.pImageMemoryBarriers(imageBarriers);
+            }
+            if (!sync2Used) {
+                sync2Used = true;
+                System.err.println("[lavaflow] sync2 首次调用: src=0x" + Integer.toHexString(srcStage)
+                        + " dst=0x" + Integer.toHexString(dstStage) + " core=" + context.synchronization2Core());
+            }
+            if (context.synchronization2Core()) org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(commandBuffer, dependency);
+            else org.lwjgl.vulkan.KHRSynchronization2.vkCmdPipelineBarrier2KHR(commandBuffer, dependency);
+        } finally {
+            if (heapDependency != 0) MemoryUtil.nmemFree(heapDependency);
+            if (heapMemory != 0) MemoryUtil.nmemFree(heapMemory);
+            if (heapBuffers != 0) MemoryUtil.nmemFree(heapBuffers);
+            if (heapImages != 0) MemoryUtil.nmemFree(heapImages);
         }
-        if (!sync2Used) {
-            sync2Used = true;
-            System.err.println("[lavaflow] sync2 首次调用: src=0x" + Integer.toHexString(srcStage)
-                    + " dst=0x" + Integer.toHexString(dstStage) + " core=" + context.synchronization2Core());
-        }
-        if (context.synchronization2Core()) org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(commandBuffer, dependency);
-        else org.lwjgl.vulkan.KHRSynchronization2.vkCmdPipelineBarrier2KHR(commandBuffer, dependency);
     }
 
     /** 只发不记统计：全局屏障的公共部分。 */
