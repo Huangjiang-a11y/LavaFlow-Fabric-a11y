@@ -116,7 +116,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                                       boolean swapchain, boolean pushDescriptors, boolean dynamicRendering,
                                       boolean dynamicRenderingCore,
                                       boolean synchronization2, boolean synchronization2Core,
-                                      boolean fillModeNonSolid, boolean multiDrawIndirect, int maxDrawIndirectCount,
+                                      boolean fillModeNonSolid, boolean multiDrawIndirect,
                                       boolean drawIndirectFirstInstance,
                                       boolean vertexAttributeDivisor, Set<String> extensions) {}
 
@@ -398,7 +398,6 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             check(vkEnumeratePhysicalDevices(instance, count, devices), "vkEnumeratePhysicalDevices");
             int best = Integer.MIN_VALUE;
             DeviceCapabilities selectedCapabilities = null;
-            int selectedMaxDrawIndirectCount = 1;
             for (int i = 0; i < devices.capacity(); i++) {
                 VkPhysicalDevice candidate = new VkPhysicalDevice(devices.get(i), instance);
                 int[] families = findFamilies(candidate);
@@ -421,7 +420,6 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     presentFamily = families[1];
                     timestampPeriod = candidateProperties.limits().timestampPeriod();
                     timestampsSupported = families[2] > 0 && timestampPeriod > 0;
-                    selectedMaxDrawIndirectCount = candidateProperties.limits().maxDrawIndirectCount();
                     properties = candidateProperties; deviceName = properties.deviceNameString();
                     selectedCapabilities = candidateCapabilities;
                 } else candidateProperties.free();
@@ -720,7 +718,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     core13 || extensions.contains(SYNC2_EXTENSION),
                     core13,
                     core.fillModeNonSolid(), core.multiDrawIndirect(),
-                    1, core.drawIndirectFirstInstance(),
+                    core.drawIndirectFirstInstance(),
                     divisorFeatures != null && divisorFeatures.vertexAttributeInstanceRateDivisor(),
                     Set.copyOf(extensions));
         }
@@ -733,17 +731,6 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             // Android 的 loader 只认到 1.1，却有的驱动把 1.2/1.3 的特性照实报上来。这种组合下
             // vkCreateDevice 可能因为版本不匹配拒绝启用——那就按"先少要一点、再不要求"的顺序重试，
             // 别让整个后端建不起来。
-            if (synchronization2) {
-                LOGGER.log(System.Logger.Level.WARNING,
-                        "启用 synchronization2 失败（{0}），关掉它重试", failure.getMessage());
-                synchronization2 = false;
-                try {
-                    createDevice(true);
-                    return;
-                } catch (RuntimeException second) {
-                    failure = second;
-                }
-            }
             // 重试梯子：先关 synchronization2，再关动态渲染，最后才把原始异常抛出去。
             // CI 上的软件驱动能列出 sync2 扩展却拒绝启用对应特性，那一步失败会把设备整个建不起来。
             if (synchronization2) {
