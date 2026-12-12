@@ -600,7 +600,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                     legacyFramebuffer, endArea.x(), endArea.y(), endArea.width(), endArea.height(),
                     allAttachmentsStored(), passLabel());
             if (!deferred) {
-                if (context.dynamicRendering()) vkCmdEndRenderingKHR(encoder.commandBuffer());
+                if (context.dynamicRendering()) cmdEndRendering(encoder.commandBuffer());
                 else vkCmdEndRenderPass(encoder.commandBuffer());
             }
             // 通道序列不再逐条打印：只记进五秒汇总（按通道名聚合份数与平均绘制数），
@@ -769,7 +769,22 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         rendering.renderArea().offset().set(area.x(), area.y());
         rendering.renderArea().extent().set(area.width(), area.height());
         if (depthAttachment != null) rendering.pDepthAttachment(depthAttachment);
-        vkCmdBeginRenderingKHR(encoder.commandBuffer(), rendering);
+        cmdBeginRendering(encoder.commandBuffer(), rendering);
+    }
+
+    /**
+     * 动态渲染的入口在 1.3 之后进了核心：核心设备上没有启用 {@code VK_KHR_dynamic_rendering} 扩展，
+     * 那个 KHR 别名就不会被解析，函数指针是 null（CI 上表现为 vkCmdBeginRenderingKHR 抛 NPE）。
+     * 所以按版本级选入口，而不是按"有没有这个能力"。
+     */
+    private void cmdBeginRendering(VkCommandBuffer commandBuffer, VkRenderingInfo info) {
+        if (context.core13()) org.lwjgl.vulkan.VK13.vkCmdBeginRendering(commandBuffer, info);
+        else vkCmdBeginRenderingKHR(commandBuffer, info);
+    }
+
+    private void cmdEndRendering(VkCommandBuffer commandBuffer) {
+        if (context.core13()) org.lwjgl.vulkan.VK13.vkCmdEndRendering(commandBuffer);
+        else vkCmdEndRenderingKHR(commandBuffer);
     }
 
     private void beginLegacy(MemoryStack stack, boolean resume) {
@@ -987,7 +1002,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      * <p>管线、顶点/索引绑定、描述符、动态状态都是命令缓冲状态，跨通道边界保持，不需要重绑。
      */
     private void splitPassForBufferBarrier() {
-        if (context.dynamicRendering()) vkCmdEndRenderingKHR(encoder.commandBuffer());
+        if (context.dynamicRendering()) cmdEndRendering(encoder.commandBuffer());
         else vkCmdEndRenderPass(encoder.commandBuffer());
         encoder.markRenderPassClosed();
         try (MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
@@ -1056,7 +1071,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             }
             return;
         }
-        if (context.dynamicRendering()) vkCmdEndRenderingKHR(encoder.commandBuffer());
+        if (context.dynamicRendering()) cmdEndRendering(encoder.commandBuffer());
         else vkCmdEndRenderPass(encoder.commandBuffer());
         // 通道已经结束，编码器也必须知道 —— 否则 transitionTo 看到 renderPassOpen 还是 true，
         // 把转换排进"通道内"那一队。而 flushPendingBarriersIn 在每个绘制入口都排在

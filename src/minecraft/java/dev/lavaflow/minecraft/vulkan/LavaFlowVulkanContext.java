@@ -903,6 +903,9 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     /** 实例声明的版本（受 loader 限制，Android 的 loader 只认 1.1）。 */
     int instanceApiVersion() { return instanceApiVersion; }
 
+    /** 设备是否按 1.3 核心能力在用（此时 vkCmd*Rendering 要用核心入口，KHR 别名没被解析）。 */
+    boolean core13() { return featureLevel >= API_1_3; }
+
     /** 实际使用的 Vulkan 版本级别，夹在 1.1 ~ 1.4 之间。 */
     int featureLevel() { return featureLevel; }
 

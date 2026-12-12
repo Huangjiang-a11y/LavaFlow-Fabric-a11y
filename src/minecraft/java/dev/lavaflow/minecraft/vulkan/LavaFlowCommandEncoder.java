@@ -615,7 +615,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         boolean wasDynamic = pendingPassDynamic;
         pendingPassEnd = false;
         if (wasDynamic) {
-            org.lwjgl.vulkan.KHRDynamicRendering.vkCmdEndRenderingKHR(commandBuffer);
+            // 1.3 核心设备的 KHR 别名没被解析（没启用那个扩展），必须走核心入口。
+            if (context.core13()) org.lwjgl.vulkan.VK13.vkCmdEndRendering(commandBuffer);
+            else org.lwjgl.vulkan.KHRDynamicRendering.vkCmdEndRenderingKHR(commandBuffer);
             // Note: swapchain image layout is tracked separately in LavaFlowGpuSurface.swapchainImageLayouts
             // The offscreen render target (colorViews[0]) does not transition to PRESENT_SRC;
             // blitFromTexture handles the swapchain transition.
