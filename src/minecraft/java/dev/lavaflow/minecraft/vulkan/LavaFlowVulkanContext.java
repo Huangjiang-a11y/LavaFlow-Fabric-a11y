@@ -75,6 +75,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     /** 动态渲染是该设备的核心能力（Vulkan 1.3）而非扩展，启用时不能把扩展名塞进列表。 */
     private boolean dynamicRenderingCore;
     /** 设备自报的 apiVersion 原始值，以及夹到 [1.1, 1.4] 之后的实际使用级别。 */
+    private int instanceApiVersion = VK_API_VERSION_1_1;
     private int probedApiVersion;
     private int featureLevel;
 
@@ -269,7 +270,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             VkApplicationInfo app = VkApplicationInfo.calloc(stack).sType$Default()
                     .pApplicationName(stack.UTF8("LavaFlow")).applicationVersion(VK_MAKE_VERSION(0, 1, 0))
                     .pEngineName(stack.UTF8("LavaFlow")).engineVersion(VK_MAKE_VERSION(0, 1, 0))
-                    .apiVersion(instanceApiVersion());
+                    .apiVersion(instanceApiVersion = probeInstanceApiVersion());
             VkInstanceCreateInfo info = VkInstanceCreateInfo.calloc(stack).sType$Default()
                     .pApplicationInfo(app).ppEnabledExtensionNames(enabledExtensions);
             if (validation) {
@@ -530,7 +531,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
      * <p>区间是 1.1 ~ 1.4：低于 1.1 没有可用的 1.1 特性（后端下限），高于 1.4 的版本没验证过，
      * 不把探测推向没走过的分支。
      */
-    private static int instanceApiVersion() {
+    private static int probeInstanceApiVersion() {
         int loader = VK_API_VERSION_1_1;
         try (MemoryStack stack = stackPush()) {
             IntBuffer version = stack.mallocInt(1);
@@ -706,6 +707,21 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     }
 
     private void createDevice() {
+        try {
+            createDevice(false);
+        } catch (RuntimeException failure) {
+            // Android 的 loader 只认到 1.1，却有的驱动把 1.2/1.3 的特性照实报上来。这种组合下
+            // vkCreateDevice 可能因为版本不匹配拒绝启用——那就退回旧渲染通路重来一次，别让整个
+            // 后端建不起来。
+            if (!dynamicRendering || forceLegacyRenderPass()) throw failure;
+            LOGGER.log(System.Logger.Level.WARNING,
+                    "启用动态渲染失败（{0}），改走 legacy 渲染通道重试", failure.getMessage());
+            dynamicRendering = false;
+            createDevice(true);
+        }
+    }
+
+    private void createDevice(boolean retry) {
         try (MemoryStack stack = stackPush()) {
             int queueCount = graphicsFamily == presentFamily ? 1 : 2;
             VkDeviceQueueCreateInfo.Buffer queues = VkDeviceQueueCreateInfo.calloc(queueCount, stack);
@@ -884,6 +900,9 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     private static final boolean DYNAMIC_RENDERING_OPT_IN =
             Boolean.getBoolean("lavaflow.dynamicRendering");
 
+    /** 实例声明的版本（受 loader 限制，Android 的 loader 只认 1.1）。 */
+    int instanceApiVersion() { return instanceApiVersion; }
+
     /** 实际使用的 Vulkan 版本级别，夹在 1.1 ~ 1.4 之间。 */
     int featureLevel() { return featureLevel; }
 
@@ -891,7 +910,11 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     int probedApiVersion() { return probedApiVersion; }
 
     boolean dynamicRendering() {
-        return dynamicRendering && DYNAMIC_RENDERING_OPT_IN && !forceLegacyRenderPass();
+        // 1.3 核心设备默认走动态渲染：legacy 那条路每份通道都要建 VkRenderPass + VkFramebuffer，
+        // 而现代驱动（PanVK 一类）是按动态渲染优化的。1.1 设备仍然留在旧通路——那里出过的
+        // 半透明拉长三角形不是驱动的问题，是我们自己的布局记账和 VkRenderPass 的前提不一致。
+        return dynamicRendering && (dynamicRenderingCore || DYNAMIC_RENDERING_OPT_IN)
+                && !forceLegacyRenderPass();
     }
     boolean fillModeNonSolid() { return fillModeNonSolid; }
     boolean multiDrawIndirect() { return multiDrawIndirect; }

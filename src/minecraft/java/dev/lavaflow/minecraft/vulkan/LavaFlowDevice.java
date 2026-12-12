@@ -224,7 +224,7 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
         String driverVersion = context.properties().vendorID() == 0x10DE
                 ? (driver >>> 22) + "." + ((driver >>> 14) & 0xFF) + "." + ((driver >>> 6) & 0xFF)
                 : VK_VERSION_MAJOR(driver) + "." + VK_VERSION_MINOR(driver) + "." + VK_VERSION_PATCH(driver);
-        return VK_VERSION_MAJOR(VK_API_VERSION_1_1) + "." + VK_VERSION_MINOR(VK_API_VERSION_1_1)
+        return VK_VERSION_MAJOR(context.instanceApiVersion()) + "." + VK_VERSION_MINOR(context.instanceApiVersion())
                 + " (device " + VK_VERSION_MAJOR(deviceApi) + "." + VK_VERSION_MINOR(deviceApi) + "."
                 + VK_VERSION_PATCH(deviceApi) + ") driver " + driverVersion
                 + " LavaFlow " + LavaFlowVersion.version() + " (" + LavaFlowVersion.commit() + ")";

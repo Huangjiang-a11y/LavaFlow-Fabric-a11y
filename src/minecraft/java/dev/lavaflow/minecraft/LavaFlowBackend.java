@@ -109,13 +109,13 @@ public final class LavaFlowBackend implements GpuBackend {
         dev.lavaflow.minecraft.vulkan.LavaFlowLog.info("config",
                 "build " + LavaFlowVersion.version() + " (" + LavaFlowVersion.commit() + ")");
         dev.lavaflow.minecraft.vulkan.LavaFlowLog.info("config",
-                "Creating LavaFlow-owned Vulkan 1.1 graphics device");
+                "Creating LavaFlow-owned Vulkan graphics device");
         try {
             dev.lavaflow.minecraft.vulkan.LavaFlowLog.info("config",
                     "Using LavaFlow shaderc at " + LavaFlowShaderc.load());
             LavaFlowDevice device = new LavaFlowDevice();
             dev.lavaflow.minecraft.vulkan.LavaFlowLog.info("config",
-                    "Using LavaFlow Vulkan 1.1 backend on " + device.getDeviceInfo().name());
+                    "Using LavaFlow Vulkan backend on " + device.getDeviceInfo().name());
             // The device is split in two: LavaFlowDevice is the backend, and callers only ever see this
             // frontend facade. Returning the backend directly would not type-check. 26.4 also hands the
             // facade the debug options it was created with.
