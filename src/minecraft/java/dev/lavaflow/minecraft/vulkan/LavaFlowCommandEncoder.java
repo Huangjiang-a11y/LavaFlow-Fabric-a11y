@@ -554,8 +554,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             // 把"哪一份没关、现在又要开哪一份"直接说出来：这类崩溃在游戏侧只报一句
             // "Close the existing render pass before creating a new one"，看不到通道名。
             IllegalStateException leak = new IllegalStateException("A render pass is already open: "
-                    + (activeRenderPass == null ? "?" : activeRenderPass.label())
-                    + ", 新请求: " + descriptor.label());
+                    + (activeRenderPass == null ? "?" : activeRenderPass.passLabel()));
             LOGGER.log(System.Logger.Level.ERROR, "通道泄漏", leak);
             throw leak;
         }
@@ -649,7 +648,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             } catch (RuntimeException failure) {
                 // 结束通道时抛出去，游戏侧那层包装就不会清自己的状态，下一次开通道就会报
                 // "Close the existing render pass" —— 真正的原因在这里，必须留痕。
-                LOGGER.log(System.Logger.Level.ERROR, "结束通道失败: " + pass.label(), failure);
+                LOGGER.log(System.Logger.Level.ERROR, "结束通道失败: " + pass.passLabel(), failure);
                 throw failure;
             }
         }
