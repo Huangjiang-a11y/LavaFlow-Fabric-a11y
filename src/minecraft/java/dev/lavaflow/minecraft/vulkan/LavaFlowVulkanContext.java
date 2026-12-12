@@ -946,9 +946,9 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
 
     /** synchronization2 可用（核心 1.3 或 VK_KHR_synchronization2）。 */
     boolean synchronization2() {
-        // -Dlavaflow.sync2=false 可单独关掉，用来把它和别的问题分开（默认开）。
+        // 默认关，-Dlavaflow.sync2=true 才启用。先确认它能稳定跑起来，再谈收益。
         return synchronization2 && !forceLegacyRenderPass()
-                && !"false".equals(System.getProperty("lavaflow.sync2"));
+                && Boolean.getBoolean("lavaflow.sync2");
     }
 
     /** synchronization2 是核心能力还是扩展——决定调哪个入口。 */

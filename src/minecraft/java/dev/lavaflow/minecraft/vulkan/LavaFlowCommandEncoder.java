@@ -72,6 +72,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
      * 一帧 7 条全屏屏障，Mali 上每条都要刷一遍 tile 状态 —— 白付。
      */
     private boolean warBarrierDoneThisFrame;
+    /** sync2 入口第一次被用到时打一行，确认它真的生效了。 */
+    private boolean sync2Used;
     /** 通道内清颜色这件事只可能是调用方错了，报一次就够了。 */
     private boolean warnedClearInsidePass;
     private long waitSemaphore;
@@ -645,11 +647,12 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             activeRenderPass = null;
             try {
                 pass.end();
-            } catch (RuntimeException failure) {
+            } catch (Throwable failure) {
                 // 结束通道时抛出去，游戏侧那层包装就不会清自己的状态，下一次开通道就会报
                 // "Close the existing render pass" —— 真正的原因在这里，必须留痕。
                 LOGGER.log(System.Logger.Level.ERROR, "结束通道失败: " + pass.passLabel(), failure);
-                throw failure;
+                if (failure instanceof RuntimeException runtime) throw runtime;
+                throw new IllegalStateException("结束通道失败: " + pass.passLabel(), failure);
             }
         }
     }
@@ -1017,6 +1020,11 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                         .layerCount(source.subresourceRange().layerCount());
             }
             dependency.pImageMemoryBarriers(converted);
+        }
+        if (!sync2Used) {
+            sync2Used = true;
+            LOGGER.log(System.Logger.Level.INFO, "sync2 首次生效: src={0} dst={1} core={2}",
+                    srcStage, dstStage, context.synchronization2Core());
         }
         if (context.synchronization2Core()) org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(commandBuffer, dependency);
         else org.lwjgl.vulkan.KHRSynchronization2.vkCmdPipelineBarrier2KHR(commandBuffer, dependency);
