@@ -72,6 +72,29 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
      * 一帧 7 条全屏屏障，Mali 上每条都要刷一遍 tile 状态 —— 白付。
      */
     private boolean warBarrierDoneThisFrame;
+    /** -Dlavaflow.narrowCopyBarrier=true 时才把拷贝屏障换成精确掩码，用来做 A/B。 */
+    private static final boolean NARROW_COPY_BARRIER =
+            Boolean.getBoolean("lavaflow.narrowCopyBarrier");
+    /**
+     * 拷贝屏障的写侧阶段：传输（vkCmdCopyBuffer / vkCmdUpdateBuffer / vkCmdFillBuffer）、
+     * 图形（vkCmdClearAttachments）、计算（着色器写入缓冲）。
+     */
+    private static final int COPY_SRC_STAGES = VK_PIPELINE_STAGE_TRANSFER_BIT
+            | VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    /** 读侧阶段：顶点拉取、索引拉取、间接参数读取、各着色器阶段。 */
+    private static final int COPY_DST_STAGES = VK_PIPELINE_STAGE_VERTEX_INPUT_BIT
+            | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+            | VK_PIPELINE_STAGE_TESSELLATION_CONTROL_SHADER_BIT
+            | VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT
+            | VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+            | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+    private static final int COPY_SRC_ACCESS = VK_ACCESS_TRANSFER_WRITE_BIT
+            | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    private static final int COPY_DST_ACCESS = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT
+            | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT
+            | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT
+            | VK_ACCESS_TRANSFER_READ_BIT;
+
     /** sync2 入口第一次被用到时打一行，确认它真的生效了。 */
     private boolean sync2Used;
     /** sync2 调用失败过：之后一律走老入口，不再试。 */
@@ -1202,11 +1225,23 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             // 只有连续的拷贝），合并与原意等价。以前按计数发 N 条 —— 一帧 8 笔拷贝就是 8 条
             // 全屏屏障，Mali 上每条都要刷一遍 tile 状态，白付。
             VkMemoryBarrier.Buffer memBuf = VkMemoryBarrier.calloc(1, stack);
-            memBuf.get(0).sType$Default()
-                    .srcAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT)
-                    .dstAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
-            pipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                    stack, memBuf, null, null);
+            if (NARROW_COPY_BARRIER && context.synchronization2()) {
+                // 精确掩码：写的一方只有"传输写"和"着色器写"（vkCmdCopyBuffer /
+                // vkCmdUpdateBuffer / vkCmdFillBuffer 都是 TRANSFER，清屏走 GRAPHICS），
+                // 读的一方是顶点属性、索引、间接参数、着色器资源。
+                //
+                // 老的 ALL_COMMANDS + MEMORY_READ|WRITE 两侧全刷，等于每条都要把整块
+                // 缓存冲一遍；这台驱动的屏障本来就不便宜（动态渲染那一局 3.2 条差 1.45 ms）。
+                memBuf.get(0).sType$Default()
+                        .srcAccessMask(COPY_SRC_ACCESS).dstAccessMask(COPY_DST_ACCESS);
+                pipelineBarrier(COPY_SRC_STAGES, COPY_DST_STAGES, stack, memBuf, null, null);
+            } else {
+                memBuf.get(0).sType$Default()
+                        .srcAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT)
+                        .dstAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
+                pipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                        stack, memBuf, null, null);
+            }
             LavaFlowFrameStats.barrierRecorded();
             LavaFlowFrameStats.copyBarrierRecorded();
             pendingBufferWriteBarriersOut = 0;
