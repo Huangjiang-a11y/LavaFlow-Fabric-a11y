@@ -398,6 +398,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             check(vkEnumeratePhysicalDevices(instance, count, devices), "vkEnumeratePhysicalDevices");
             int best = Integer.MIN_VALUE;
             DeviceCapabilities selectedCapabilities = null;
+            int selectedMaxDrawIndirectCount = 1;
             for (int i = 0; i < devices.capacity(); i++) {
                 VkPhysicalDevice candidate = new VkPhysicalDevice(devices.get(i), instance);
                 int[] families = findFamilies(candidate);
@@ -420,6 +421,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     presentFamily = families[1];
                     timestampPeriod = candidateProperties.limits().timestampPeriod();
                     timestampsSupported = families[2] > 0 && timestampPeriod > 0;
+                    selectedMaxDrawIndirectCount = candidateProperties.limits().maxDrawIndirectCount();
                     properties = candidateProperties; deviceName = properties.deviceNameString();
                     selectedCapabilities = candidateCapabilities;
                 } else candidateProperties.free();
@@ -717,7 +719,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     core13 || extensions.contains(SYNC2_EXTENSION),
                     core13,
                     core.fillModeNonSolid(), core.multiDrawIndirect(),
-                    properties.limits().maxDrawIndirectCount(), core.drawIndirectFirstInstance(),
+                    selectedMaxDrawIndirectCount, core.drawIndirectFirstInstance(),
                     divisorFeatures != null && divisorFeatures.vertexAttributeInstanceRateDivisor(),
                     Set.copyOf(extensions));
         }
@@ -728,8 +730,19 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             createDevice(false);
         } catch (RuntimeException failure) {
             // Android 的 loader 只认到 1.1，却有的驱动把 1.2/1.3 的特性照实报上来。这种组合下
-            // vkCreateDevice 可能因为版本不匹配拒绝启用——那就退回旧渲染通路重来一次，别让整个
-            // 后端建不起来。
+            // vkCreateDevice 可能因为版本不匹配拒绝启用——那就按"先少要一点、再不要求"的顺序重试，
+            // 别让整个后端建不起来。
+            if (synchronization2) {
+                LOGGER.log(System.Logger.Level.WARNING,
+                        "启用 synchronization2 失败（{0}），关掉它重试", failure.getMessage());
+                synchronization2 = false;
+                try {
+                    createDevice(true);
+                    return;
+                } catch (RuntimeException second) {
+                    failure = second;
+                }
+            }
             if (!dynamicRendering || forceLegacyRenderPass()) throw failure;
             LOGGER.log(System.Logger.Level.WARNING,
                     "启用动态渲染失败（{0}），改走 legacy 渲染通道重试", failure.getMessage());
