@@ -294,7 +294,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         boolean deferred = encoder.closePassForMerge(context.dynamicRendering(), renderPass, legacyFramebuffer,
                 endArea.x(), endArea.y(), endArea.width(), endArea.height(), passLabel());
         if (!deferred) {
-            if (context.dynamicRendering()) vkCmdEndRenderingKHR(encoder.commandBuffer());
+            if (context.dynamicRendering()) cmdEndRendering(encoder.commandBuffer());
             else vkCmdEndRenderPass(encoder.commandBuffer());
         }
         encoder.endTimedPass(timedPass);
@@ -331,6 +331,17 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
     }
 
     /** The frontend's name for this pass, used as the key of the per-pass GPU breakdown. */
+    /** 核心 1.3 与扩展 1.1 是两个入口名；实例按 1.1 创建时核心名字不会被导出。 */
+    private void cmdBeginRendering(VkCommandBuffer commandBuffer, VkRenderingInfo info) {
+        if (context.core13()) org.lwjgl.vulkan.VK13.vkCmdBeginRendering(commandBuffer, info);
+        else vkCmdBeginRenderingKHR(commandBuffer, info);
+    }
+
+    private void cmdEndRendering(VkCommandBuffer commandBuffer) {
+        if (context.core13()) org.lwjgl.vulkan.VK13.vkCmdEndRendering(commandBuffer);
+        else vkCmdEndRenderingKHR(commandBuffer);
+    }
+
     private String passLabel() {
         var label = descriptor.label();
         String value = label == null ? null : label.get();
@@ -376,7 +387,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         rendering.renderArea().offset().set(area.x(), area.y());
         rendering.renderArea().extent().set(area.width(), area.height());
         if (depthAttachment != null) rendering.pDepthAttachment(depthAttachment);
-        vkCmdBeginRenderingKHR(encoder.commandBuffer(), rendering);
+        cmdBeginRendering(encoder.commandBuffer(), rendering);
     }
 
     private void beginLegacy(MemoryStack stack, boolean resume) {
@@ -472,7 +483,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
     /** 结束通道，在通道外发掉缓冲写屏障，再带着载入操作重开。设备状态跨边界保持，不用重绑。 */
     private void splitPassForBufferBarrier() {
         LavaFlowFrameStats.passSplit();
-        if (context.dynamicRendering()) vkCmdEndRenderingKHR(encoder.commandBuffer());
+        if (context.dynamicRendering()) cmdEndRendering(encoder.commandBuffer());
         else vkCmdEndRenderPass(encoder.commandBuffer());
         encoder.markRenderPassClosed();
         try (MemoryStack stack = stackPush()) {
@@ -494,7 +505,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
      */
     private void splitForSampledTransitions() {
         LavaFlowFrameStats.passSplit();
-        if (context.dynamicRendering()) vkCmdEndRenderingKHR(encoder.commandBuffer());
+        if (context.dynamicRendering()) cmdEndRendering(encoder.commandBuffer());
         else vkCmdEndRenderPass(encoder.commandBuffer());
         encoder.flushPendingBarriersOut();
         encoder.transitionBatchBegin();
