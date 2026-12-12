@@ -10,15 +10,15 @@
 
 | 分支 | Minecraft | 当前版本 | 定位 |
 | --- | --- | --- | --- |
-| `26.4` | 26.4（正式版） | 0.1.8 | 主开发分支，新特性先落这里 |
-| `26.3` | 26.3 | 0.1.8 | 跟随 26.3 稳定版 |
-| `26.2` | 26.2 | 0.1.8 | 跟随 26.2 稳定版 |
+| `26.4` | 26.4（正式版） | 0.1.1-rc | 主开发分支，新特性先落这里 |
+| `26.3` | 26.3 | 0.1.1-rc | 跟随 26.3 稳定版 |
+| `26.2` | 26.2 | 0.1.1-rc | 跟随 26.2 稳定版 |
 
 LavaFlow 是 Minecraft Blaze3D API 的实验性 Vulkan 1.1 图形后端。它用 LavaFlow 自有的 LWJGL Vulkan 实现替换了实际执行的 Blaze3D 渲染路径，并且从不调用 OpenGL。
 
 ## 快速开始
 
-1. 取对应分支的构建产物：`lavaflow-<Minecraft 版本>-0.1.8.jar`（Release 页面或 CI 产物）。
+1. 取对应分支的构建产物：`lavaflow-<Minecraft 版本>-0.1.1-rc.jar`（Release 页面或 CI 产物）。
 2. 放进该实例的 `mods` 目录。
 3. 把实例的图形 API 选为 Vulkan，用 Java 25 启动。
 4. 出问题先看 `logs/latest.log` 里以 `[LavaFlow` 开头的行；诊断开关见[验证与诊断](#验证与诊断)。
@@ -119,6 +119,78 @@ surface**"——这是权威答案。**26.3 做不到，原因不在实现而在
 
 *这一处没有自动化用例能覆盖分离路径：lavapipe 只暴露一个"图形+呈现合一"的族，走不到两族不同的分支。*
 
+
+## 版本协商：设备报多少，就用多少
+
+本分支（26.4）不再把实例锁死在 1.1当上限，而是**先问设备，再决定用哪套入口**：
+
+```text
+probedApiVersion = min(vkEnumerateInstanceVersion, 设备 apiVersion)
+featureLevel     = clamp(probedApiVersion, 1.1, 1.4)
+```
+
+规则就一条：**设备报多少，就用多少版本的后端；地板 1.1，天花板 1.4。**
+
+| `featureLevel` | 动态渲染 | synchronization2 | 入口选择 |
+| --- | --- | --- | --- |
+| 1.1 | `VK_KHR_dynamic_rendering` 扩展 | `VK_KHR_synchronization2` 扩展 | 只走 `vkCmd*KHR` |
+| 1.2 | 同上 | 同上 | 同上 |
+| 1.3 | 核心（写进 `VkPhysicalDeviceVulkan13Features`） | 核心（同一份 1.3 特性结构） | 走核心入口名 |
+| 1.4 | 同上 | 同上 | 同上 |
+
+两个必须知道的现实：
+
+- **Android 的 loader 只回答 `1.1.0`**（`vkEnumerateInstanceVersion`），实例因此只能声明 1.1；此时核心 1.3 的入口名**不会被导出**，调过去就是空指针。所以"设备报 1.3"不等于"能调 `vkCmdPipelineBarrier2`"，这也是 `featureLevel` 取 `min` 的原因。
+- **同一份 `VkPhysicalDeviceVulkan13Features` 只能挂一次**：核心路径下动态渲染与 sync2 必须写进同一个结构体，挂两个同 `sType` 的结构是非法链。
+
+26.3 / 26.2 分支没有这一层，sync2 与动态渲染都只走扩展路径；设备若是只把 sync2 当核心能力（不列扩展名），这两条分支不会启用它。`-Dlavaflow.sync2=false` 可单独关掉做 A/B。
+
+## synchronization2
+
+`vkCmdPipelineBarrier` 到 `vkCmdPipelineBarrier2` 是**结构体 1:1 转换**：阶段位与访问位在 1.1 与 sync2 之间取值相同，只搬运，不改语义。默认启用（设备支持时），失败自动退回老入口并打一次 stderr。
+
+四个踩过的坑，按踩到的顺序：
+
+1. **LWJGL 没导出 `VK_KHR_SYNCHRONIZATION2_EXTENSION_NAME`**：只能用字符串字面量 `"VK_KHR_synchronization2"`。
+2. **核心入口名可能不存在**（见上节），所以入口按"核心还是扩展"选，不按版本号猜。
+3. **一次转换 5742 条图片屏障会把线程栈撑爆**。`VkImageMemoryBarrier2KHR` 每条 96 字节，5742 条约 538 KiB；真机栈是 `-Dorg.lwjgl.system.stackSize=320`（320 KiB），直接 `OutOfMemoryError: Out of stack space`。这是 `Error` 而不是 `Exception`，从 `createRenderPass` 里逃出去，游戏侧 `isInRenderPass` 就永远停在 true，表象变成 `Close the existing render pass before creating a new one`——**报错位置和真正的原因差了三层**。修法：转换所需字节超过 24 KiB 就改在后端堆上分配（`nmemCalloc`），`finally` 释放；`VkDependencyInfoKHR` 本身常驻栈上。
+4. **`System.Logger` 在这个环境会丢行**：`Vulkan capabilities:` 与"结束通道失败"两条都没落盘过。所以 sync2 的关键诊断全部改走 `System.err` + `printStackTrace()`。
+
+### 精确掩码：已实现，两种负载下都没有收益
+
+`-Dlavaflow.narrowCopyBarrier=true` 会把拷贝屏障从"两侧全刷"（`ALL_COMMANDS` + `MEMORY_READ|MEMORY_WRITE`）换成精确掩码（写侧 `TRANSFER|ALL_GRAPHICS|COMPUTE`，读侧 `VERTEX_INPUT|DRAW_INDIRECT|各着色器|TRANSFER`）。实测：
+
+| 负载 | 老掩码 `p50` | 精确掩码 `p50` | 结论 |
+| --- | --- | --- | --- |
+| 8 区块（填充瓶颈） | 29.07 ms | 29.01～29.17 ms | 无差 |
+| 32 区块（命令数 ×7） | 73.65 ms | 75.1～75.9 ms | 无差，方向甚至偏慢 |
+
+**默认保持老掩码。** 精确掩码留作开关，原因是收益被填充/几何掩盖，不是掩码写错了。
+
+## 实测数据（Exynos 980 + PanVK）
+
+| 场景 | 后端 | fps | `p50` | 备注 |
+| --- | --- | --- | --- | --- |
+| 填充压力（渲染距离 8） | LavaFlow 动态渲染 | 34.4 | 29.10 / 29.03 ms | 两次相隔 19 分钟，数值一致 |
+| 同上 | LavaFlow 旧版渲染通道 | 32.7 | 30.55 ms | 屏障 12.8 条 vs 9.6 条，**差 1.45 ms（约 5%）** |
+| 同上 | 原版 Vulkan 后端 | 34～35 | — | 外部 FPS 显示读数 |
+| 同上 + Mellow v3.5.1 光影 | 原版 Vulkan 后端 | **7** | ~143 ms | 技术上能跑，体验不可用 |
+| 渲染距离 32 | LavaFlow 动态渲染 | 13.6 | 73.65 ms | 见下节 |
+
+**结论要诚实写**：动态渲染在这台设备上相对旧渲染通道确有 5% 的收益，但**整体与原版后端基本持平**。LavaFlow 的意义不是更快，而是让**不支持 dynamic rendering 的 1.1 设备**也能跑起来。
+
+压测局一帧只有 `binds=11.6 records=10.6 barriers=9.6 indirect=469`，却要 29 ms —— CPU 侧已经薄到可忽略，瓶颈是纯填充。
+
+### 32 区块的性能悬崖
+
+| | 8 区块 | 32 区块 |
+| --- | --- | --- |
+| `binds` / 帧 | 11.6 | 78.1 |
+| `records` / 帧 | 10.6 | 38.9 |
+| 原生 indirect | 469 | 1521 |
+| `p50` | 29.07 ms | **73.65 ms** |
+
+命令数涨 6.7 倍，帧时间涨 2.5 倍。也就是说，从 8 区块往上加，**先撞上的是几何与过度绘制**，不是命令提交。这也解释了为什么"再往上堆区块"很快就不适合玩了。
 
 ## 当前功能
 
@@ -486,7 +558,7 @@ top_retired_view=UI items atlas=481, UI items atlas depth=481
 
 ## 在 Fabric 上安装
 
-1. 将 `build/libs/lavaflow-26.4-0.1.8.jar` 复制到 Minecraft 26.4 实例的 `mods` 目录。
+1. 将 `build/libs/lavaflow-26.4-0.1.1-rc.jar` 复制到 Minecraft 26.4 实例的 `mods` 目录。
 2. 选择 Vulkan 作为实例的图形后端。
 3. 使用 Java 25 启动 Minecraft。
 
@@ -509,6 +581,7 @@ Sodium 为可选依赖，装上可启用 LavaFlow 上的 Vulkan 地形渲染路�
 - **Vitrail Shaders 声明为不兼容（`breaks`）**：Vitrail 是把 OptiFine 格式的包跑在游戏自己的 Vulkan 后端上的光影引擎，它的引擎写的是那个后端的**类**，不是设备门面：`VulkanBackendMixin` 包住 `VulkanBackend.createDevice(...)` 申请包需要的设备特性（`vertexPipelineStoresAndAtomics`、`shaderStorageImageExtendedFormats`、`independentBlend`、`geometryShader`、16/8 位算术），其余从 `VulkanRenderPass`、`VulkanDevice`、`VulkanCommandEncoder`、`VulkanGpuTextureView` 取裸句柄。LavaFlow 注册的是自己的 `GpuDeviceBackend`，这些对象一个都不存在，所以 Vitrail 在这条后端上只有两种结局：半开着画（翻译后的着色器带着它自己的 `OfGlobals` uniform 块，填它的那段代码在永不执行的原生路径上，第一次绘制就在空槽上抛 `Missing uniform OfGlobals`，`pushDescriptors` ← Sodium 的 `VKIndirectDrawBatch.draw`）或者干脆不画。`fabric.mod.json` 用 `breaks` 声明了这个组合——**硬失败**：装了 Vitrail 再启动会被加载器直接拒绝并给出原因，而不是进游戏后才看到半幅画面或一次崩溃。不用 `conflicts`（只警告）是因为它的结果恰好是能玩、但画面是错的。结构分析依据 vitrail v0.13.0-beta。
 - **Iris Shaders 声明为不兼容（`breaks`）**：Iris 1.12.4 起带了 Vulkan 路径，但它写的是 Mojang 后端的具体类：`Iris.initializeRenderBackend` 第一件事就是把 `RenderSystem` 的设备投射成 `com.mojang.renderpearl.backend.vulkan.VulkanDevice`。LavaFlow 提供的是 `dev.lavaflow.minecraft.vulkan.LavaFlowDevice`，投射当场 `ClassCastException`，游戏在初始化阶段直接退出（实测 2026-12-12，iris 1.12.4+mc26.4，`ClassCastException: class dev.lavaflow.minecraft.vulkan.LavaFlowDevice cannot be cast to class com.mojang.renderpearl.backend.vulkan.VulkanDevice` @ `Iris.java:680`）。这与 Vitrail 是同一类问题：光影引擎要的是后端内部对象，不是 `GpuDeviceBackend` 门面。Iris 1.11.x 及更早只支持 OpenGL，同样跑不到这条后端上，所以 `breaks` 声明为 `*` 覆盖全部版本。要修复只能由 Iris 侧把硬投射换成接口判断——在我们这侧无法兼容。着色器请走 Vitrail（在游戏自己的 Vulkan 后端上，与 LavaFlow 互斥）或等待 Iris 提供后端抽象。
 - **部分 mixin 属于诊断代码**：`FramerateLimitMixin` 与 `FrameStatsMixin` 由系统属性门控；`TextureAtlasMaxSizeFallbackMixin` 仅在图集尺寸上报为非正值时介入并记一条 WARN，实测该分支未触发。
+- **OIT 在 PanVK 上会崩（驱动侧）**：开启顺序无关透明后，驱动在 `vkCmdNextSubpass` 内部段错误（`libvulkan_panfrost.so` 的 `end_subpass`）。OIT 必然要多子通道渲染通道，这是 PanVK 的多子通道缺陷。**原版 Vulkan 后端同样崩**，非 LavaFlow 引入；在驱动修好前 OIT 必须保持关闭。
 - **`LavaFlowShaderc.compile()` 已无调用者**：着色器编译归前端后，该类只剩定位 shaderc 动态库的作用。
 
 - **Mali-G76 上出现过一次驱动侧原生崩溃**：渲染线程在驱动的 `vkUpdateDescriptorSets` 里 SIGSEGV，
@@ -545,6 +618,14 @@ Sodium 为可选依赖，装上可启用 LavaFlow 上的 Vulkan 地形渲染路�
 **注意**：无论是否实现上述渲染器，`AsyncParticlesVulkanBackendMixin` 的守卫都必须保留——它拦的 `Backends.getVkCaps` 在静态初始化器里，与用哪个粒子渲染器无关。
 
 *以上依据 AsyncParticles 26.3.2.0-alpha.3+26.3 与 26.3 的 `VulkanDevice` 字节码核对。*
+
+### 原样透传 `VK_EXT_multi_draw`
+
+PanVK 上 Sodium 走的是 indirect 降级路径。若驱动将来给出 `VK_EXT_multi_draw`，`multiDrawIndexed` 收到的记录可以**原样透传**成一条 `vkCmdDrawMultiIndexedEXT`，打包层也就可以退休。现在这台设备的 167 个扩展里没有它，所以这条路只能挂着。
+
+### `LavaFlowTransientMemory` 的 16 MiB 块只增不减
+
+块按需增长后不再释放，长期游玩的内存曲线是单调的。32 区块那局看得到上传量很小（`upKB=0～36`），但块本身仍占着；要不要加空闲回收，取决于下一步有没有真机上更长时间的观测。
 
 ### 让 Vitrail 在 LavaFlow 上绘制
 
@@ -687,6 +768,17 @@ LavaFlow 是实验性软件。渲染正确性与性能已在有限的桌面与 A
 | 环境 | FCL 1.3.3.7，Java 25，Android 15（SDK 35） |
 | 模组 | Fabric Loader 0.19.5，**无 Sodium**（只有 LavaFlow 一个模组） |
 | 结果 | 0.1.3-alpha 上进入世界约 1 秒后崩溃（已定位并修复，见下）；关闭云渲染即可进入世界 |
+
+第三组数据来自**外挂驱动**（同一台 Exynos 980，换成 Panfrost / PanVK），它同时是"能用上现代特性"的对照：
+
+| 项 | 值 |
+| --- | --- |
+| 驱动 | Mesa 27.0.0-devel（PanVK），`device 1.3.368`，167 个扩展 |
+| 关键能力 | `multiDrawIndirect=true`、`maxDrawIndirectCount=65535`、`pushDescriptors`、`fillModeNonSolid`、`vertexAttributeDivisor`，含 `VK_KHR_synchronization2` 与 `VK_KHR_dynamic_rendering` |
+| 缺的能力 | 队列不报时间戳（`gpu=-`）；**没有 `VK_EXT_multi_draw`** |
+| 结果 | 动态渲染 34.4 fps / 29.1 ms；旧版通道 32.7 fps / 30.6 ms；与原版后端持平 |
+
+这套驱动上 Sodium 会把地形从"交错直接多绘制"降级成 indirect（缺 `VK_EXT_multi_draw`），因此每帧能看到 469（8 区块）到 1521（32 区块）条 indirect 记录——`packMultiDraw` 打包的正是这批降级记录。
 
 它是目前**唯一**走到"原版云渲染 + 空顶点缓冲"那条路径的设备，也因此抓到了下面那个崩溃。
 
