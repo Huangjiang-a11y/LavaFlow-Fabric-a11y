@@ -559,7 +559,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             // "Close the existing render pass before creating a new one"，看不到通道名。
             IllegalStateException leak = new IllegalStateException("A render pass is already open: "
                     + (activeRenderPass == null ? "?" : activeRenderPass.passLabel()));
-            LOGGER.log(System.Logger.Level.ERROR, "通道泄漏", leak);
+            System.err.println("[lavaflow] 通道泄漏: 已开="
+                    + (activeRenderPass == null ? "?" : activeRenderPass.passLabel()));
+            leak.printStackTrace();
             throw leak;
         }
         flushBufferWriteBarrier();
@@ -652,7 +654,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             } catch (Throwable failure) {
                 // 结束通道时抛出去，游戏侧那层包装就不会清自己的状态，下一次开通道就会报
                 // "Close the existing render pass" —— 真正的原因在这里，必须留痕。
-                LOGGER.log(System.Logger.Level.ERROR, "结束通道失败: " + pass.passLabel(), failure);
+                System.err.println("[lavaflow] 结束通道失败: " + pass.passLabel());
+                failure.printStackTrace();
                 if (failure instanceof RuntimeException runtime) throw runtime;
                 throw new IllegalStateException("结束通道失败: " + pass.passLabel(), failure);
             }
@@ -975,10 +978,30 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                                  VkMemoryBarrier.Buffer memory,
                                  VkBufferMemoryBarrier.Buffer buffers,
                                  VkImageMemoryBarrier.Buffer images) {
-        if (!context.synchronization2() || sync2Failed) {
-            vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, memory, buffers, images);
-            return;
+        if (context.synchronization2() && !sync2Failed) {
+            // 整段（结构体转换 + 调用）都圈进 try：转换那半段以前在 try 外面，
+            // 一旦在那里抛异常，解码器状态被留在半截，游戏侧就会报
+            // "Close the existing render pass"——真正的原因反而看不见。
+            try {
+                emitBarrier2(srcStage, dstStage, stack, memory, buffers, images);
+                return;
+            } catch (Throwable failure) {
+                sync2Failed = true;
+                System.err.println("[lavaflow] sync2 失败，退回 vkCmdPipelineBarrier: src=0x"
+                        + Integer.toHexString(srcStage) + " dst=0x" + Integer.toHexString(dstStage)
+                        + " mem=" + (memory == null ? 0 : memory.capacity())
+                        + " buf=" + (buffers == null ? 0 : buffers.capacity())
+                        + " img=" + (images == null ? 0 : images.capacity()));
+                failure.printStackTrace();
+            }
         }
+        vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, memory, buffers, images);
+    }
+
+    private void emitBarrier2(int srcStage, int dstStage, MemoryStack stack,
+                              VkMemoryBarrier.Buffer memory,
+                              VkBufferMemoryBarrier.Buffer buffers,
+                              VkImageMemoryBarrier.Buffer images) {
         VkDependencyInfoKHR dependency = VkDependencyInfoKHR.calloc(stack).sType$Default();
         if (memory != null && memory.capacity() > 0) {
             VkMemoryBarrier2KHR.Buffer converted = VkMemoryBarrier2KHR.calloc(memory.capacity(), stack);
@@ -1014,32 +1037,23 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                         .srcQueueFamilyIndex(source.srcQueueFamilyIndex())
                         .dstQueueFamilyIndex(source.dstQueueFamilyIndex())
                         .image(source.image());
+                VkImageSubresourceRange range = source.subresourceRange();
                 converted.get(i).subresourceRange()
-                        .aspectMask(source.subresourceRange().aspectMask())
-                        .baseMipLevel(source.subresourceRange().baseMipLevel())
-                        .levelCount(source.subresourceRange().levelCount())
-                        .baseArrayLayer(source.subresourceRange().baseArrayLayer())
-                        .layerCount(source.subresourceRange().layerCount());
+                        .aspectMask(range.aspectMask())
+                        .baseMipLevel(range.baseMipLevel())
+                        .levelCount(range.levelCount())
+                        .baseArrayLayer(range.baseArrayLayer())
+                        .layerCount(range.layerCount());
             }
             dependency.pImageMemoryBarriers(converted);
         }
         if (!sync2Used) {
             sync2Used = true;
-            // 走 stderr 而不是 LOGGER：日志行在真机上会被原生库的输出冲掉，
-            // 这一行的存在与否是判断入口有没有被调到的唯一依据。
             System.err.println("[lavaflow] sync2 首次调用: src=0x" + Integer.toHexString(srcStage)
                     + " dst=0x" + Integer.toHexString(dstStage) + " core=" + context.synchronization2Core());
         }
-        try {
-            if (context.synchronization2Core()) org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(commandBuffer, dependency);
-            else org.lwjgl.vulkan.KHRSynchronization2.vkCmdPipelineBarrier2KHR(commandBuffer, dependency);
-        } catch (Throwable failure) {
-            // 失败就退回 1.1 入口：一次屏障少一层检查，好过把游戏状态搞崩。
-            sync2Failed = true;
-            System.err.println("[lavaflow] sync2 调用失败，退回 vkCmdPipelineBarrier");
-            failure.printStackTrace();
-            vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, memory, buffers, images);
-        }
+        if (context.synchronization2Core()) org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(commandBuffer, dependency);
+        else org.lwjgl.vulkan.KHRSynchronization2.vkCmdPipelineBarrier2KHR(commandBuffer, dependency);
     }
 
     /** 只发不记统计：全局屏障的公共部分。 */
