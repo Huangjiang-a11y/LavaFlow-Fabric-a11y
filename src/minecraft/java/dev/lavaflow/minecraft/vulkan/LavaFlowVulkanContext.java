@@ -26,7 +26,6 @@ import static org.lwjgl.vulkan.KHRSurface.*;
 import static org.lwjgl.vulkan.KHRSwapchain.VK_KHR_SWAPCHAIN_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRPushDescriptor.VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRDynamicRendering.VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME;
-import static org.lwjgl.vulkan.KHRSynchronization2.VK_KHR_SYNCHRONIZATION2_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRDepthStencilResolve.VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRCreateRenderpass2.VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME;
 import static org.lwjgl.vulkan.EXTVertexAttributeDivisor.VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME;
@@ -84,6 +83,9 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     private int featureLevel;
 
     /** Vulkan 版本号编码：major << 22 | minor << 12 | patch。 */
+    /** LWJGL 没有导出这个常量（部分扩展的 *_EXTENSION_NAME 缺失），只能写字面量。 */
+    private static final String SYNC2_EXTENSION = "VK_KHR_synchronization2";
+
     private static final int API_1_1 = (1 << 22) | (1 << 12);
     private static final int API_1_2 = (1 << 22) | (2 << 12);
     private static final int API_1_3 = (1 << 22) | (3 << 12);
@@ -709,7 +711,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     extensions.contains(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME),
                     coreDynamicFeature || khrDynamicFeature,
                     dynamicCore,
-                    core13 || extensions.contains(VK_KHR_SYNCHRONIZATION2_EXTENSION_NAME),
+                    core13 || extensions.contains(SYNC2_EXTENSION),
                     core13,
                     core.fillModeNonSolid(), core.multiDrawIndirect(), core.drawIndirectFirstInstance(),
                     divisorFeatures != null && divisorFeatures.vertexAttributeInstanceRateDivisor(),
@@ -795,7 +797,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     extensionNames.put(stack.UTF8(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME));
                 }
             }
-            if (sync2ExtPath) extensionNames.put(stack.UTF8(VK_KHR_SYNCHRONIZATION2_EXTENSION_NAME));
+            if (sync2ExtPath) extensionNames.put(stack.UTF8(SYNC2_EXTENSION));
             if (vertexAttributeDivisor) extensionNames.put(stack.UTF8(VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME));
             extensionNames.flip();
             VkDeviceCreateInfo info = VkDeviceCreateInfo.calloc(stack).sType$Default().pQueueCreateInfos(queues)
