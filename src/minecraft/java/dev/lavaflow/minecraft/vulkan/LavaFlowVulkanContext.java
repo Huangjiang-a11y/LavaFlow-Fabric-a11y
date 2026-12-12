@@ -945,7 +945,11 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     boolean core13() { return featureLevel >= API_1_3; }
 
     /** synchronization2 可用（核心 1.3 或 VK_KHR_synchronization2）。 */
-    boolean synchronization2() { return synchronization2 && !forceLegacyRenderPass(); }
+    boolean synchronization2() {
+        // -Dlavaflow.sync2=false 可单独关掉，用来把它和别的问题分开（默认开）。
+        return synchronization2 && !forceLegacyRenderPass()
+                && !"false".equals(System.getProperty("lavaflow.sync2"));
+    }
 
     /** synchronization2 是核心能力还是扩展——决定调哪个入口。 */
     boolean synchronization2Core() { return synchronization2Core; }
