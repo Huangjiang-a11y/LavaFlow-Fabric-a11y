@@ -58,9 +58,15 @@ LavaFlow 是 Minecraft Blaze3D API 的实验性 Vulkan 1.1 图形后端。它用
 
 ## synchronization2 与按能力默认开（0.1.1-rc）
 
-本分支只走**扩展路径**：探测到 `VK_KHR_synchronization2` 就启用（特性结构 + 扩展名），入口固定为
-`vkCmdPipelineBarrier2KHR`。本分支没有版本协商层，**核心 1.3 入口名一概不碰**——Android 的 loader 只回答
-`1.1.0`，核心名字不会被导出，调过去是空指针。`-Dlavaflow.sync2=false` 可关。
+本分支与 26.4 一样按**版本协商**选入口：
+
+```text
+featureLevel = clamp(min(vkEnumerateInstanceVersion, 设备 apiVersion), 1.1, 1.4)
+```
+
+1.1/1.2 走 `VK_KHR_synchronization2` 扩展；1.3/1.4 走核心（与动态渲染共用同一份
+`VkPhysicalDeviceVulkan13Features`）。Android 的 loader 只回答 `1.1.0`，真机上永远落在扩展路径——
+核心名字不会被导出，调过去是空指针。`-Dlavaflow.sync2=false` 可关。
 
 `vkCmdPipelineBarrier` 到 `vkCmdPipelineBarrier2` 是结构体 1:1 转换，失败自动退回老入口并打一次 stderr。
 
