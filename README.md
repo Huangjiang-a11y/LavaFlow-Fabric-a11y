@@ -10,17 +10,17 @@
 
 | 分支 | Minecraft | 当前版本 | 定位 |
 | --- | --- | --- | --- |
-| `26.4` | 26.4（正式版） | 0.1.8 | 主开发分支，新特性先落这里 |
-| `26.3` | 26.3 | 0.1.8 | 跟随 26.3 稳定版 |
-| `26.2` | 26.2 | 0.1.8 | 跟随 26.2 稳定版 |
+| `26.4` | 26.4（正式版） | 0.1.1-rc | 主开发分支，新特性先落这里 |
+| `26.3` | 26.3 | 0.1.1-rc | 跟随 26.3 稳定版 |
+| `26.2` | 26.2 | 0.1.1-rc | 跟随 26.2 稳定版 |
 
-当前分支：**`26.2`**，目标 Minecraft **26.2**，版本 **0.1.8**。
+当前分支：**`26.2`**，目标 Minecraft **26.2**，版本 **0.1.1-rc**。
 
 LavaFlow 是 Minecraft Blaze3D API 的实验性 Vulkan 1.1 图形后端。它用 LavaFlow 自有的 LWJGL Vulkan 实现替换了实际执行的 Blaze3D 渲染路径，并且从不调用 OpenGL。
 
 ## 快速开始
 
-1. 取本分支的构建产物：`lavaflow-26.2-0.1.8.jar`（Release 页面或 CI 产物）。
+1. 取本分支的构建产物：`lavaflow-26.2-0.1.1-rc.jar`（Release 页面或 CI 产物）。
 2. 放进该实例的 `mods` 目录。
 3. 把实例的图形 API 选为 Vulkan，用 Java 25 启动。
 4. 出问题先看 `logs/latest.log` 里以 `[LavaFlow` 开头的行；诊断开关见「验证与诊断」。
@@ -55,6 +55,38 @@ LavaFlow 是 Minecraft Blaze3D API 的实验性 Vulkan 1.1 图形后端。它用
 | Iris Shaders | 不兼容（1.12.4 起含 Vulkan 路径的版本同样如此）：`breaks` 声明 |
 
 后端为不具备以下能力的 Vulkan 1.1 设备提供兼容路径：dynamic rendering、synchronization2、push descriptors、multi-draw indirect、非 solid fill mode、顶点属性除数。桌面端与 ARM64 Android 设备均在范围内。实际驱动行为与性能因 GPU 而异。
+
+## synchronization2 与按能力默认开（0.1.1-rc）
+
+本分支只走**扩展路径**：探测到 `VK_KHR_synchronization2` 就启用（特性结构 + 扩展名），入口固定为
+`vkCmdPipelineBarrier2KHR`。本分支没有版本协商层，**核心 1.3 入口名一概不碰**——Android 的 loader 只回答
+`1.1.0`，核心名字不会被导出，调过去是空指针。`-Dlavaflow.sync2=false` 可关。
+
+`vkCmdPipelineBarrier` 到 `vkCmdPipelineBarrier2` 是结构体 1:1 转换，失败自动退回老入口并打一次 stderr。
+
+踩过的坑：
+
+1. LWJGL 没导出 `VK_KHR_SYNCHRONIZATION2_EXTENSION_NAME`，用字符串字面量。
+2. **一次转换 5742 条图片屏障会把线程栈撑爆**：每条 96 字节 × 5742 ≈ 538 KiB，真机栈 320 KiB
+   （`-Dorg.lwjgl.system.stackSize=320`）。`OutOfMemoryError` 从 `createRenderPass` 逃出去，游戏侧表现为
+   `Close the existing render pass before creating a new one`。修法：超过 24 KiB 改在后端堆分配，`finally` 释放。
+3. `System.Logger` 会丢行，关键诊断走 `System.err` + `printStackTrace()`。
+4. 设备创建失败先关 sync2 重试一次。
+
+打包 `packMultiDraw` 按能力默认开（`multiDrawIndirect` 且 `maxDrawIndirectCount > 1`），超过上限按
+`limits.maxDrawIndirectCount` 夹取切成多条。精确掩码只在 26.4 上实验过，两种负载都无收益，未移植。
+
+### 实测数据（Exynos 980 + PanVK）
+
+| 场景 | 后端 | fps | `p50` |
+| --- | --- | --- | --- |
+| 填充压力（渲染距离 8） | LavaFlow 动态渲染 | 34.4 | 29.10 ms |
+| 同上 | LavaFlow 旧版渲染通道 | 32.7 | 30.55 ms |
+| 同上 | 原版 Vulkan 后端 | 34～35 | — |
+| 渲染距离 32 | LavaFlow 动态渲染 | 13.6 | 73.65 ms |
+
+动态渲染相对旧版通道约 5%（1.45 ms）收益，**整体与原版持平**；LavaFlow 的价值是让 1.1 设备能跑，不是更快。
+32 区块命令数涨 6.7 倍、帧时间涨 2.5 倍，先撞上的是几何与过度绘制。
 
 ## 当前功能
 
