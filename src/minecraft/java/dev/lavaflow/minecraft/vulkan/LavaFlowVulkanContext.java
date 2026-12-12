@@ -570,16 +570,24 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             boolean core13 = apiVersion >= ((1 << 22) | (3 << 12));
             boolean dynamicCore = core13;
             LOGGER.log(System.Logger.Level.INFO,
-                    "LavaFlow capability probe: apiVersion={0}.{1}.{2} core1.2={3} core1.3={4} dynamicRenderingCore={5}",
+                    "LavaFlow capability probe: apiVersion={0}.{1}.{2} core1.2={3} core1.3={4} "
+                            + "dynamicRenderingCore={5} khrExt={6}",
                     apiVersion >>> 22, (apiVersion >>> 12) & 0x3FF, apiVersion & 0xFFF,
-                    core12, core13, dynamicCore);
+                    core12, core13, dynamicCore,
+                    extensions.contains(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME));
             boolean dynamicExtension = dynamicCore
                     || (extensions.contains(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME)
                     && (core12 || extensions.contains(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME))
                     && (core12 || extensions.contains(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME)));
             boolean divisorExtension = extensions.contains(VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
-            VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicFeatures = dynamicExtension
-                    ? VkPhysicalDeviceDynamicRenderingFeaturesKHR.calloc(stack).sType$Default() : null;
+            // 1.3 设备上驱动通常只填核心的 VkPhysicalDeviceVulkan13Features，不填 KHR 那个别名结构体
+            // （两者 sType 相同，不能同时挂进链里）。只问 KHR 结构体会得到 dynamicRendering=false，
+            // 于是明明支持却退回旧通路——PanVK 就是这样。
+            VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicFeatures =
+                    dynamicExtension && !core13
+                            ? VkPhysicalDeviceDynamicRenderingFeaturesKHR.calloc(stack).sType$Default() : null;
+            VkPhysicalDeviceVulkan13Features vulkan13 = core13
+                    ? VkPhysicalDeviceVulkan13Features.calloc(stack).sType$Default() : null;
             VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT divisorFeatures = divisorExtension
                     ? VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT.calloc(stack).sType$Default() : null;
             // Vulkan 1.1 的特性位（shaderDrawParameters 等）不在 core VkPhysicalDeviceFeatures 里，
@@ -587,6 +595,10 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             VkPhysicalDeviceVulkan11Features vulkan11 = VkPhysicalDeviceVulkan11Features.calloc(stack)
                     .sType$Default();
             long featureChain = vulkan11.address();
+            if (vulkan13 != null) {
+                vulkan13.pNext(featureChain);
+                featureChain = vulkan13.address();
+            }
             if (dynamicFeatures != null) {
                 dynamicFeatures.pNext(featureChain);
                 featureChain = dynamicFeatures.address();
@@ -617,7 +629,8 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             return new DeviceCapabilities(
                     extensions.contains(VK_KHR_SWAPCHAIN_EXTENSION_NAME),
                     extensions.contains(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME),
-                    dynamicFeatures != null && dynamicFeatures.dynamicRendering(),
+                    vulkan13 != null ? vulkan13.dynamicRendering()
+                            : dynamicFeatures != null && dynamicFeatures.dynamicRendering(),
                     dynamicCore,
                     core.fillModeNonSolid(), core.multiDrawIndirect(), core.drawIndirectFirstInstance(),
                     divisorFeatures != null && divisorFeatures.vertexAttributeInstanceRateDivisor(),
@@ -641,8 +654,12 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     .multiDrawIndirect(multiDrawIndirect);
             long featureChain = NULL;
             if (dynamicRendering && !forceLegacyRenderPass()) {
-                featureChain = VkPhysicalDeviceDynamicRenderingFeaturesKHR.calloc(stack).sType$Default()
-                        .dynamicRendering(true).pNext(featureChain).address();
+                // 核心化之后必须用核心结构体启用；在 1.3 设备上挂 KHR 结构体，驱动会当作未知 sType 忽略。
+                featureChain = dynamicRenderingCore
+                        ? VkPhysicalDeviceVulkan13Features.calloc(stack).sType$Default()
+                                .dynamicRendering(true).pNext(featureChain).address()
+                        : VkPhysicalDeviceDynamicRenderingFeaturesKHR.calloc(stack).sType$Default()
+                                .dynamicRendering(true).pNext(featureChain).address();
             }
             if (vertexAttributeDivisor) {
                 featureChain = VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT.calloc(stack).sType$Default()
