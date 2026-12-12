@@ -436,7 +436,8 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 synchronization2Core = selectedCapabilities.synchronization2Core();
                 fillModeNonSolid = selectedCapabilities.fillModeNonSolid();
                 multiDrawIndirect = selectedCapabilities.multiDrawIndirect();
-                maxDrawIndirectCount = Math.max(1, selectedCapabilities.maxDrawIndirectCount());
+                // 上限来自 VkPhysicalDeviceLimits，`properties` 在选择阶段已经落地。
+                maxDrawIndirectCount = Math.max(1, properties.limits().maxDrawIndirectCount());
                 drawIndirectFirstInstance = selectedCapabilities.drawIndirectFirstInstance();
                 vertexAttributeDivisor = selectedCapabilities.vertexAttributeDivisor();
                 enabledExtensions = selectedCapabilities.extensions();
@@ -719,7 +720,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     core13 || extensions.contains(SYNC2_EXTENSION),
                     core13,
                     core.fillModeNonSolid(), core.multiDrawIndirect(),
-                    selectedMaxDrawIndirectCount, core.drawIndirectFirstInstance(),
+                    1, core.drawIndirectFirstInstance(),
                     divisorFeatures != null && divisorFeatures.vertexAttributeInstanceRateDivisor(),
                     Set.copyOf(extensions));
         }
