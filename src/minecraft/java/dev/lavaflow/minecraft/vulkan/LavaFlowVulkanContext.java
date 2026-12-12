@@ -743,6 +743,19 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     failure = second;
                 }
             }
+            // 重试梯子：先关 synchronization2，再关动态渲染，最后才把原始异常抛出去。
+            // CI 上的软件驱动能列出 sync2 扩展却拒绝启用对应特性，那一步失败会把设备整个建不起来。
+            if (synchronization2) {
+                LOGGER.log(System.Logger.Level.WARNING,
+                        "启用 synchronization2 失败（{0}），关掉后重试", failure.getMessage());
+                synchronization2 = false;
+                try {
+                    createDevice(true);
+                    return;
+                } catch (RuntimeException second) {
+                    failure = second;
+                }
+            }
             if (!dynamicRendering || forceLegacyRenderPass()) throw failure;
             LOGGER.log(System.Logger.Level.WARNING,
                     "启用动态渲染失败（{0}），改走 legacy 渲染通道重试", failure.getMessage());
