@@ -1012,21 +1012,15 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 + (long) VkMemoryBarrier2KHR.SIZEOF * memoryCount
                 + VkDependencyInfoKHR.SIZEOF;
         boolean offStack = bytes > 24576;
-        long heapDependency = 0;
         long heapMemory = 0;
         long heapBuffers = 0;
         long heapImages = 0;
         try {
-            VkDependencyInfoKHR dependency;
+            // VkDependencyInfoKHR 本身只有几十个字节，永远留在栈上；真正会撑爆的是它指向的数组。
+            VkDependencyInfoKHR dependency = VkDependencyInfoKHR.calloc(stack).sType$Default();
             VkMemoryBarrier2KHR.Buffer memoryBarriers = null;
             VkBufferMemoryBarrier2KHR.Buffer bufferBarriers = null;
             VkImageMemoryBarrier2KHR.Buffer imageBarriers = null;
-            if (offStack) {
-                heapDependency = MemoryUtil.nmemCalloc(1, VkDependencyInfoKHR.SIZEOF);
-                dependency = VkDependencyInfoKHR.create(heapDependency, 1).sType$Default();
-            } else {
-                dependency = VkDependencyInfoKHR.calloc(stack).sType$Default();
-            }
             if (memoryCount > 0) {
                 if (offStack) {
                     heapMemory = MemoryUtil.nmemCalloc(memoryCount, VkMemoryBarrier2KHR.SIZEOF);
@@ -1094,7 +1088,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             if (context.synchronization2Core()) org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(commandBuffer, dependency);
             else org.lwjgl.vulkan.KHRSynchronization2.vkCmdPipelineBarrier2KHR(commandBuffer, dependency);
         } finally {
-            if (heapDependency != 0) MemoryUtil.nmemFree(heapDependency);
             if (heapMemory != 0) MemoryUtil.nmemFree(heapMemory);
             if (heapBuffers != 0) MemoryUtil.nmemFree(heapBuffers);
             if (heapImages != 0) MemoryUtil.nmemFree(heapImages);
