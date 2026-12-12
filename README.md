@@ -333,6 +333,7 @@ AsyncParticles 在 `Backends` 的静态初始化器里按后端名分支：名�
 
 ## 已知限制
 
+- **OIT 在 PanVK 上会崩（驱动侧）**：开顺序无关透明后，驱动在 `vkCmdNextSubpass` 内段错误（`libvulkan_panfrost.so` 的 `end_subpass`）。OIT 必然要多子通道，这是 PanVK 的多子通道缺陷；**原版 Vulkan 后端同样崩**，非 LavaFlow 引入，驱动修好前 OIT 保持关闭。
 - **移动端无法运行验证层**：Android 的 FCL 环境里没有验证层，也没有 `VK_EXT_debug_utils`，因此 `lavaflow.validation` 在手机上只能打印两条 WARNING（见"验证与诊断"）。Mali 专属问题目前只能靠真机日志与桌面上的 `lavaflow.baselineDevice` 夹逼。
 - **wireframe 会被降级为实心，而不是被跳过**：设备不支持非 solid fill mode 时，`LavaFlowRenderPipeline` 把线框多边形模式改写为 `VK_POLYGON_MODE_FILL` 后照常创建管线，因此线框/调试渲染表现为实心、**且不报错**。26.3 的行为不同：26.3 的 `DeviceFeatures` 多了 `wireframeFillMode` 字段，由其驱动 Minecraft 主动跳过这些可选管线并打 ERROR。**两分支此处不要互相搬运。**
 - **本分支走 GLFW，26.3 走 SDL**：26.3 的 `createInstance()` 必须显式调用 `SDL_Vulkan_LoadLibrary`——它的 `createDevice` 按设计跑在窗口之前，此时无人加载该库，漏掉会让设备查找抛出**指向错误方向**的报错（`No Vulkan 1.1 device with a graphics queue family and a presentable queue family found`，真因是那句 `SDL_Vulkan_LoadLibrary` 没跑到、与设备本身无关）。本分支用 GLFW，没有这个前提，**不要搬运。**
