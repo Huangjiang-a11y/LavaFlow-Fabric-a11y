@@ -248,6 +248,10 @@ final class LavaFlowGpuSurface implements GpuSurfaceBackend {
         encoder.waitFor(acquireSemaphores[acquireSemaphoreIndex]);
         LavaFlowGpuTexture source = (LavaFlowGpuTexture)sourceView.texture();
         encoder.transitionTo(source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        // transitionTo 只排队不发屏障；紧接着录的 blit 就按 TSRC 读源图，屏障必须排在 blit 之前。
+        // 26.3/26.2 一直有这一步，26.4 在转换改成排队式时漏了——Mali 上靠 GENERAL 的宽容蒙过去了，
+        // 但流的顺序本身是错的。flushPendingBarriersOut 空队列直接返回，不带转换的帧不付账。
+        try (MemoryStack stack = stackPush()) { encoder.flushPendingBarriersOut(stack); }
         long destination = images[currentImage];
         // Get current tracked layout for this swapchain image (-1 = first use -> UNDEFINED)
         int currentLayout = swapchainImageLayouts[currentImage];

@@ -804,16 +804,22 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         LavaFlowGpuTexture texture = texture(gpuTexture);
         try (MemoryStack stack = stackPush()) {
             int previous = texture.effectiveLayout();
-            transitionTo(texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            flushPendingBarriersOut(stack);   // 同 clearColorTexture
+            boolean keepLayout = LavaFlowVk.clearGen() && previous == VK_IMAGE_LAYOUT_GENERAL;
+            if (!keepLayout) {
+                transitionTo(texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                flushPendingBarriersOut(stack);   // 同 clearColorTexture
+            }
             // 只清 stencil 面（aspect = STENCIL），depth 字段此时被驱动忽略；官方 Vulkan 后端也是
             // 只填 stencil、只声明 STENCIL aspect。
             VkClearDepthStencilValue clear = VkClearDepthStencilValue.calloc(stack).depth(0f).stencil(value & 0xFF);
             VkImageSubresourceRange range = VkImageSubresourceRange.calloc(stack).aspectMask(VK_IMAGE_ASPECT_STENCIL_BIT)
                     .baseMipLevel(0).levelCount(texture.getMipLevels()).baseArrayLayer(0).layerCount(texture.getDepthOrLayers());
-            vkCmdClearDepthStencilImage(commandBuffer, texture.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, clear, range);
-            restoreAfterClear(texture, previous);
-            flushPendingBarriersOut(stack);
+            vkCmdClearDepthStencilImage(commandBuffer, texture.handle(),
+                    keepLayout ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, clear, range);
+            if (!keepLayout) {
+                restoreAfterClear(texture, previous);
+                flushPendingBarriersOut(stack);
+            }
         }
     }
 
@@ -929,6 +935,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         LavaFlowGpuTexture texture = texture(target);
         int dstLayout = LavaFlowVk.copyDstLayout();
         transitionTo(texture, dstLayout);
+        // 转换只是排队：拷贝命令按 dstLayout 录下去，屏障不先发就排在拷贝之后。默认 GENERAL
+        // 多数时候是空操作所以看不出来，但新鲜纹理的 UNDEF->GENERAL 与回退模式的 TDST 都需要它。
+        try (MemoryStack stack = stackPush()) { flushPendingBarriersOut(stack); }
         long offset = source.offset() + (long)(rowOffset + imageOffset * rowLength) * target.getFormat().blockSize();
         try (MemoryStack stack = stackPush()) {
             VkBufferImageCopy.Buffer copy = VkBufferImageCopy.calloc(1, stack).bufferOffset(offset)
@@ -949,7 +958,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         flushBufferWriteBarrier();
         LavaFlowGpuTexture texture = texture(source);
         boolean keepLayout = LavaFlowVk.clearGen() && texture.effectiveLayout() == VK_IMAGE_LAYOUT_GENERAL;
-        if (!keepLayout) transitionTo(texture, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        if (!keepLayout) {
+            transitionTo(texture, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            try (MemoryStack stack = stackPush()) { flushPendingBarriersOut(stack); }
+        }
         try (MemoryStack stack = stackPush()) {
             VkBufferImageCopy.Buffer copy = VkBufferImageCopy.calloc(1, stack).bufferOffset(offset);
             copy.imageSubresource().aspectMask(LavaFlowVk.aspect(source.getFormat())).mipLevel(mip).baseArrayLayer(0).layerCount(1);
@@ -964,6 +976,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         flushBufferWriteBarrier();
         LavaFlowGpuTexture src = texture(source), dst = texture(target);
         transitionTo(src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); transitionTo(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        try (MemoryStack stack = stackPush()) { flushPendingBarriersOut(stack); }
         try (MemoryStack stack = stackPush()) {
             VkImageCopy.Buffer copy = VkImageCopy.calloc(1, stack);
             copy.srcSubresource().aspectMask(LavaFlowVk.aspect(source.getFormat())).mipLevel(mip).baseArrayLayer(0).layerCount(1);
