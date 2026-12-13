@@ -44,7 +44,7 @@ final class LavaFlowVk {
      * 空操作。代价是驱动可能因此关掉某些压缩路径，所以默认关、只做 A/B。
      */
     private static final boolean ATTACHMENT_GENERAL =
-            Boolean.getBoolean("lavaflow.attachmentGeneral");
+            !"false".equalsIgnoreCase(System.getProperty("lavaflow.attachmentGeneral", "true"));
 
     static boolean attachmentGeneral() { return ATTACHMENT_GENERAL; }
 
