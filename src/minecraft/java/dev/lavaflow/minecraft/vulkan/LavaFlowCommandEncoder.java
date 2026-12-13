@@ -55,34 +55,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     /** 本帧是否已经为拷贝发过 WAR 屏障（见 LavaFlowSync.COPY_WAR_BARRIER）。 */
     private boolean warBarrierDoneThisFrame;
     /**
-     * 通道合并：机制与 26.2/26.4 同源，但白名单按 26.3 的真实通道名走运行期属性
-     * {@code -Dlavaflow.passMergeLabels=标签1,标签2}，默认空（不合并）。26.2 的 Sky_disc 等名字
-     * 在 26.3 的 Minecraft 里不存在，照搬白名单等于死代码；候选对由 noteMergeCandidate 报出来再定。
-     */
-    private static final boolean PASS_MERGE = !Boolean.getBoolean("lavaflow.noPassMerge");
-    private static final java.util.Set<String> MERGEABLE = parseMergeableLabels();
-
-    private static java.util.Set<String> parseMergeableLabels() {
-        String v = System.getProperty("lavaflow.passMergeLabels", "");
-        if (v.isBlank()) return java.util.Set.of();
-        return new java.util.LinkedHashSet<>(java.util.List.of(v.split(",")));
-    }
-
-    private boolean pendingPassEnd;
-    private boolean pendingPassDynamic;
-    private long pendingRenderPass = -1;
-    private long pendingFramebuffer = -1;
-    private int pendingX, pendingY, pendingW, pendingH;
-    private String pendingLabel = "";
-    // 上一个已结束通道（未挂起时用），供 beginLegacy 的候选诊断比对；submit 后清零。
-    private String lastMergeLabel = "";
-    private long lastMergeRenderPass = -1;
-    private long lastMergeFramebuffer = -1;
-    private int lastMergeX, lastMergeY, lastMergeW, lastMergeH;
-    private boolean lastMergeDynamic;
-    private boolean lastMergeStored;
-    private final java.util.Set<String> mergeCandidatesReported = new java.util.HashSet<>();
-    /**
      * {@code -Dlavaflow.forceIndirectExpand=true}：间接参数不走设备拷贝，直接写进它自己的常驻映射，
      * 绘制时在 CPU 上读出来展开成普通绘制。与 26.4 同源。
      */
@@ -415,8 +387,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     @Override public void submit() {
         if (destroyed) throw new IllegalStateException("LavaFlow command encoder is destroyed");
         if (renderPassOpen) submitRenderPass();
-        endPassNow();
-        lastMergeLabel = ""; lastMergeRenderPass = -1; lastMergeFramebuffer = -1;
         flushPendingBarriersOut();
         // 这一帧没有任何通道用到的深度清屏，按旧写法补上，保证清屏语义不丢。
         if (!pendingDepthClears.isEmpty()) {
@@ -567,9 +537,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     @Override public TransientMemory transientMemory() { return transientMemory; }
     @Override public RenderPassBackend createRenderPass(RenderPassDescriptor descriptor) {
         if (renderPassOpen) throw new IllegalStateException("A render pass is already open");
-        // 有缓冲写挂着时，先把挂起通道真正结束：通道外屏障不能在开着的通道里发。
-        // 没有挂账时保留挂起状态，留给 beginLegacy 的 resumeIntoPass 判断。
-        if (bufferWriteBarrierPending) endPassNow();
         // 开启新通道前先把欠的缓冲写屏障发掉：通道外那条是官方式的全局屏障。
         flushBufferWriteBarrier();
         renderPassOpen = true;
@@ -582,72 +549,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             LavaFlowRenderPass pass = activeRenderPass;
             activeRenderPass = null;
             pass.end();
-        }
-    }
-
-    /**
-     * 通道结束时问一句：能不能先不结束、留给下一份白名单内、同附件同区域还不带清屏的通道接着画。
-     * 只有 legacy 路径挂起（dynamic 不参与，与 26.2/26.4 一致）。
-     */
-    boolean closePassForMerge(boolean dynamic, long renderPass, long framebuffer,
-                              int x, int y, int width, int height, boolean allStored, String label) {
-        lastMergeDynamic = dynamic; lastMergeRenderPass = renderPass; lastMergeFramebuffer = framebuffer;
-        lastMergeX = x; lastMergeY = y; lastMergeW = width; lastMergeH = height;
-        lastMergeLabel = label; lastMergeStored = allStored;
-        if (!PASS_MERGE || dynamic || !allStored || !MERGEABLE.contains(label)) {
-            endPassNow();
-            return false;
-        }
-        pendingPassEnd = true; pendingPassDynamic = dynamic; pendingRenderPass = renderPass;
-        pendingFramebuffer = framebuffer; pendingX = x; pendingY = y; pendingW = width; pendingH = height;
-        pendingLabel = label;
-        return true;
-    }
-
-    /** 下一份通道开始前问一句：能直接接着上一个通道画吗（不结束、不重开）。 */
-    boolean resumeIntoPass(boolean dynamic, long renderPass, long framebuffer,
-                           int x, int y, int width, int height, String label, boolean nextHasClears) {
-        if (!pendingPassEnd) return false;
-        boolean same = dynamic == pendingPassDynamic && renderPass == pendingRenderPass
-                && framebuffer == pendingFramebuffer && x == pendingX && y == pendingY
-                && width == pendingW && height == pendingH && !nextHasClears
-                && (MERGEABLE.contains(label) || MERGEABLE.contains(pendingLabel))
-                && !label.equals(pendingLabel);
-        pendingPassEnd = false;
-        if (same) return true;
-        endPassNow();
-        return false;
-    }
-
-    /** 真正结束挂起的那份通道；布局转换的屏障真正发出之前、提交之前都必须先调。 */
-    void endPassNow() {
-        if (!pendingPassEnd) return;
-        boolean wasDynamic = pendingPassDynamic;
-        pendingPassEnd = false;
-        if (wasDynamic) {
-            if (context.core13()) org.lwjgl.vulkan.VK13.vkCmdEndRendering(commandBuffer);
-            else org.lwjgl.vulkan.KHRDynamicRendering.vkCmdEndRenderingKHR(commandBuffer);
-        } else {
-            vkCmdEndRenderPass(commandBuffer);
-        }
-    }
-
-    /**
-     * 候选对诊断：当前通道与刚结束的上一份通道同 renderPass/framebuffer/区域、上一份全 STORE、
-     * 当前不带清屏、且两个标签都不在白名单里时，报一次"这一对可以试着合并"。只报告，不改变行为；
-     * 拿到名单后把标签写进 -Dlavaflow.passMergeLabels 做 A/B。
-     */
-    void noteMergeCandidate(boolean dynamic, long renderPass, long framebuffer,
-                            int x, int y, int width, int height, String label, boolean hasClears) {
-        if (dynamic != lastMergeDynamic || renderPass != lastMergeRenderPass
-                || framebuffer != lastMergeFramebuffer || x != lastMergeX || y != lastMergeY
-                || width != lastMergeW || height != lastMergeH || !lastMergeStored || hasClears
-                || label.equals(lastMergeLabel)
-                || MERGEABLE.contains(label) || MERGEABLE.contains(lastMergeLabel)) return;
-        String pair = lastMergeLabel + "->" + label;
-        if (mergeCandidatesReported.add(pair)) {
-            System.err.println("[lavaflow:merge-candidate] " + pair
-                    + " 同附件同区域、下一份无清屏；加进 -Dlavaflow.passMergeLabels 可试合并");
         }
     }
 
@@ -684,8 +585,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
      */
     void flushPendingBarriersOut() {
         if (pendingTransitionsOut.isEmpty()) return;
-        // 真要发通道外屏障了：挂起通道先结束。空队列在上面直接返回，合并的下一份通道不受影响。
-        endPassNow();
         java.util.LinkedHashMap<Long, java.util.List<PendingTransition>> groups = new java.util.LinkedHashMap<>();
         for (PendingTransition pending : pendingTransitionsOut) {
             // 入队之后到 flush 之前被关掉的，跳过：验证层会报 Invalid VkImage Object。
@@ -1262,7 +1161,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
 
     private void flushTransitionBatch() {
         if (transitionBatch.isEmpty()) return;
-        endPassNow();
         try (MemoryStack stack = stackPush()) {
             emitTransitionGroups(stack, transitionBatch);
         }

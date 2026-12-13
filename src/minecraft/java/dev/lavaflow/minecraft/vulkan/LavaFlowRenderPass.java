@@ -201,8 +201,6 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     private int[] colorFormats;
     private int[] colorLoadOps;
     private long resumeRenderPass;
-    /** 本通道 beginLegacy 时用的 framebuffer 句柄；通道合并的比对键。dynamic 路径不用。 */
-    private long legacyFramebuffer;
     private int pendingVertexMask;
     // The slot-local index of this pass's start timestamp, or -1 when per-pass timing is off.
     private int timedPass = -1;
@@ -334,14 +332,6 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     }
 
     /**
-     * 26.3 的 legacyRenderPass 对颜色/深度附件恒 STORE（见 LavaFlowVulkanContext.legacyRenderPass），
-     * 没有 26.4 那种按附件 store() 逐个查的余地：legacy 即全存，dynamic 不参与合并直接否。
-     */
-    private boolean allAttachmentsStored() {
-        return !context.dynamicRendering();
-    }
-
-    /**
      * Ends the pass. A pass that never began but carries clears is begun and ended empty so its
      * load-op clears still happen; one with neither draws nor clears records nothing.
      */
@@ -365,13 +355,8 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             }
         }
         seqDraws = 0;
-        RenderPass.RenderArea endArea = descriptor.renderArea();
-        boolean deferred = encoder.closePassForMerge(context.dynamicRendering(), renderPass, legacyFramebuffer,
-                endArea.x(), endArea.y(), endArea.width(), endArea.height(), allAttachmentsStored(), passLabel());
-        if (!deferred) {
-            if (context.dynamicRendering()) cmdEndRendering(encoder.commandBuffer());
-            else vkCmdEndRenderPass(encoder.commandBuffer());
-        }
+        if (context.dynamicRendering()) cmdEndRendering(encoder.commandBuffer());
+        else vkCmdEndRenderPass(encoder.commandBuffer());
         encoder.endTimedPass(timedPass);
         timedPass = -1;
         // 写入型通道（贴图动画/光照）把一张图写完就结束，附件停在 COLOR_ATTACHMENT；下一份
@@ -379,7 +364,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         // 存回+LOAD）。此时通道已逻辑关闭，直接把写过的附件落回 SAMPLED。
         // 判据后来扩了一条：附件名字里含 atlas 也算。原判据只看通道名前缀，漏掉了往图集里画的
         // 离屏通道——真机每帧稳定一次 [split] ... -> UI items atlas (want=5)，拆一次 0.67 ms。
-        if (SAMPLED_HANDOFF && !deferred && !encoder.renderPassOpen() && colorViews != null
+        if (SAMPLED_HANDOFF && !encoder.renderPassOpen() && colorViews != null
                 && (passLabel().startsWith("Animate") || passLabel().startsWith("Update light")
                 || writesSharedAtlas())) {
             int want = LavaFlowVk.sampledLayout();
@@ -494,15 +479,6 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         long beginRenderPass = resume ? resumeRenderPass() : renderPass;
         long framebuffer = context.legacyFramebuffer(beginRenderPass, views, outputWidth, outputHeight);
         RenderPass.RenderArea area = descriptor.renderArea();
-        if (!resume) {
-            legacyFramebuffer = framebuffer;
-            if (encoder.resumeIntoPass(false, beginRenderPass, framebuffer,
-                    area.x(), area.y(), area.width(), area.height(), passLabel(), hasClears)) {
-                return;
-            }
-            encoder.noteMergeCandidate(false, beginRenderPass, framebuffer,
-                    area.x(), area.y(), area.width(), area.height(), passLabel(), hasClears);
-        }
         VkRenderPassBeginInfo begin = VkRenderPassBeginInfo.calloc(stack).sType$Default()
                 .renderPass(beginRenderPass).framebuffer(framebuffer).pClearValues(clearValues);
         begin.renderArea().offset().set(area.x(), area.y());
