@@ -740,6 +740,17 @@ public final class LavaFlowFrameStats {
         // Every value is pre-formatted: the logger applies locale formatting to raw numbers, which
         // would put digit-group separators in the output.
         long framesSince = totalFrames - framesAtReport;
+        // 必须在 updateReportBaselines() 之前算：那一步会把基线推到现在，之后再减就恒等于 0。
+        double imagePerFrame = framesSince == 0 ? 0
+                : (imageBarriers - imageBarriersAtReport) / (double) framesSince;
+        double bufferPerFrame = framesSince == 0 ? 0
+                : (bufferBarriers - bufferBarriersAtReport) / (double) framesSince;
+        double memoryPerFrame = framesSince == 0 ? 0
+                : (memoryBarriers - memoryBarriersAtReport) / (double) framesSince;
+        double resumePerFrame = framesSince == 0 ? 0
+                : (resumes - resumesAtReport) / (double) framesSince;
+        double passesPerFrameDiag = framesSince == 0 ? 0
+                : (passesBegun - passesBegunAtReport) / (double) framesSince;
         long setsSince = descriptorSets - descriptorSetsAtReport;
         long hitsSince = descriptorHits - descriptorHitsAtReport;
         long invalidationsSince = descriptorInvalidations - descriptorInvalidationsAtReport;
@@ -834,12 +845,9 @@ public final class LavaFlowFrameStats {
         StringBuilder sync = new StringBuilder("[lavaflow:sync] ").append(String.format(
                 "barriers=%.1f (image=%.1f buf=%.1f mem=%.1f) copy=%.1f submits=%.1f up=%.1f upKB=%.0f"
                         + " resume=%.1f/%.1f", barriersPerFrame,
-                framesSince == 0 ? 0 : (imageBarriers - imageBarriersAtReport) / (double) framesSince,
-                framesSince == 0 ? 0 : (bufferBarriers - bufferBarriersAtReport) / (double) framesSince,
-                framesSince == 0 ? 0 : (memoryBarriers - memoryBarriersAtReport) / (double) framesSince,
+                imagePerFrame, bufferPerFrame, memoryPerFrame,
                 copyBarriersPerFrame, submitsPerFrame, uploadsPerFrame, uploadKbPerFrame,
-                framesSince == 0 ? 0 : (resumes - resumesAtReport) / (double) framesSince,
-                framesSince == 0 ? 0 : (passesBegun - passesBegunAtReport) / (double) framesSince));
+                resumePerFrame, passesPerFrameDiag));
         if (indirectNativePerFrame + indirectExpandedPerFrame + indirectSplitPerFrame
                 + indirectSkippedPerFrame > 0) {
             sync.append(String.format(" indirect=n%.1f/e%.1f/s%.1f/k%.1f", indirectNativePerFrame,
