@@ -36,7 +36,27 @@ final class LavaFlowVk {
     private static final boolean SAMPLED_READ_ONLY =
             !"false".equalsIgnoreCase(System.getProperty("lavaflow.sampledReadOnlyLayout", "true"));
 
+    /**
+     * 附件一律用 GENERAL 布局（默认开；-Dlavaflow.attachmentGeneral=false 退回专用布局）。
+     *
+     * <p>真机实测：附件与采样都用 GENERAL 之后，图集"写→采样→再写"的布局转换退化成空操作，
+     * p50 8.2~11.1 ms → 6.4~8.8 ms，fps 90~122 → 113~155（官方 Mali 驱动，同位置 20 秒）。
+     */
+    private static final boolean ATTACHMENT_GENERAL =
+            !"false".equalsIgnoreCase(System.getProperty("lavaflow.attachmentGeneral", "true"));
+
+    static boolean attachmentGeneral() { return ATTACHMENT_GENERAL; }
+
+    static int colorAttachmentLayout() {
+        return ATTACHMENT_GENERAL ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+
+    static int depthAttachmentLayout() {
+        return ATTACHMENT_GENERAL ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    }
+
     static int sampledLayout() {
+        if (ATTACHMENT_GENERAL) return VK_IMAGE_LAYOUT_GENERAL;
         return SAMPLED_READ_ONLY ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
     }
 
