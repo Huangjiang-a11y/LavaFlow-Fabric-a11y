@@ -49,16 +49,18 @@ final class LavaFlowVk {
     static boolean attachmentGeneral() { return ATTACHMENT_GENERAL; }
 
     /**
-     * 直接在 GENERAL 里清屏/回读的实验开关（-Dlavaflow.clearGen=true，默认关）。
+     * 直接在 GENERAL 里清屏/回读（默认开；-Dlavaflow.clearGen=false 退回 TDST 往返的老写法）。
      *
-     * <p>动机是真机数据：附件统一 GENERAL 之后，每帧还剩约 2.9 对 GEN↔TRANSFER_DST 往返，
-     * 来自 {@code clearColorTexture} 系列老写法（转 TDST 清、再转回来），还有 1 条 GEN→TSRC
-     * 来自回读。vkCmdClear*Image 在 spec 上接受 GENERAL 布局，但 19.0.0 这台驱动以前有过
-     * "清屏落在旧布局上就静默丢弃" 的前科，所以必须 A/B 实测、默认关；测出增益再默认开，
-     * 画面要是花了就是它的锅，一看就知道而不是静默地错着。
+     * <p>来历：附件统一 GENERAL 之后，每帧还剩约 2.9 对 GEN↔TRANSFER_DST 往返（清屏老写法的
+     * 两趟转换）、1 条 GEN→TSRC（回读）。vkCmdClear*Image 与 vkCmdCopyImageToBuffer 的
+     * src/dstLayout 都接受 GENERAL，于是图本来就在 GENERAL 时直接原地清/读，转换消失。
+     *
+     * <p>这台驱动以前有过"清屏落在旧布局上就静默丢弃"的记录，所以先做过 A/B：
+     * 开着跑完全程无花屏、转换计数归零，之后才默认开。要退回老写法，
+     * -Dlavaflow.clearGen=false 即可，一行日志里看得见当前是哪种模式。
      */
     private static final boolean CLEAR_GEN =
-            Boolean.getBoolean("lavaflow.clearGen");
+            !"false".equalsIgnoreCase(System.getProperty("lavaflow.clearGen", "true"));
 
     static boolean clearGen() { return CLEAR_GEN; }
 

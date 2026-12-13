@@ -76,7 +76,7 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
         LavaFlowElision.logConfiguration();
         // 布局实验的开关必须在日志里能看见，否则 A/B 跑完分不清哪一局是哪种模式。
         LavaFlowLog.info("config", "attachmentGeneral=" + LavaFlowVk.attachmentGeneral());
-        if (LavaFlowVk.clearGen()) LavaFlowLog.info("config", "clearGen=true");
+        LavaFlowLog.info("config", "clearGen=" + LavaFlowVk.clearGen());
         LavaFlowSync.logConfiguration();
         this.context = new LavaFlowVulkanContext();
         context.attachDevice(this);
