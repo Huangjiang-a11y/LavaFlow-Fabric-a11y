@@ -726,7 +726,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
 
     private void createDevice() {
         try {
-            createDevice(false);
+            createDeviceOnce();
         } catch (RuntimeException failure) {
             // Android 的 loader 只认到 1.1，却有的驱动把 1.2/1.3 的特性照实报上来。这种组合下
             // vkCreateDevice 可能因为版本不匹配拒绝启用——那就按"先少要一点、再不要求"的顺序重试，
@@ -738,7 +738,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                         "启用 synchronization2 失败（{0}），关掉后重试", failure.getMessage());
                 synchronization2 = false;
                 try {
-                    createDevice(true);
+                    createDeviceOnce();
                     return;
                 } catch (RuntimeException second) {
                     failure = second;
@@ -748,11 +748,11 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             LOGGER.log(System.Logger.Level.WARNING,
                     "启用动态渲染失败（{0}），改走 legacy 渲染通道重试", failure.getMessage());
             dynamicRendering = false;
-            createDevice(true);
+            createDeviceOnce();
         }
     }
 
-    private void createDevice(boolean retry) {
+    private void createDeviceOnce() {
         try (MemoryStack stack = stackPush()) {
             int queueCount = graphicsFamily == presentFamily ? 1 : 2;
             VkDeviceQueueCreateInfo.Buffer queues = VkDeviceQueueCreateInfo.calloc(queueCount, stack);

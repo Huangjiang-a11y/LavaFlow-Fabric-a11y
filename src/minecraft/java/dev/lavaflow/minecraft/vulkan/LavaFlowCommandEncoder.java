@@ -1047,6 +1047,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             if (memoryCount > 0) {
                 if (offStack) {
                     heapMemory = MemoryUtil.nmemCalloc(memoryCount, VkMemoryBarrier2KHR.SIZEOF);
+                    if (heapMemory == 0) throw new OutOfMemoryError("nmemCalloc 失败: memory barriers=" + memoryCount);
                     memoryBarriers = VkMemoryBarrier2KHR.create(heapMemory, memoryCount);
                 } else {
                     memoryBarriers = VkMemoryBarrier2KHR.calloc(memoryCount, stack);
@@ -1062,6 +1063,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             if (bufferCount > 0) {
                 if (offStack) {
                     heapBuffers = MemoryUtil.nmemCalloc(bufferCount, VkBufferMemoryBarrier2KHR.SIZEOF);
+                    if (heapBuffers == 0) throw new OutOfMemoryError("nmemCalloc 失败: buffer barriers=" + bufferCount);
                     bufferBarriers = VkBufferMemoryBarrier2KHR.create(heapBuffers, bufferCount);
                 } else {
                     bufferBarriers = VkBufferMemoryBarrier2KHR.calloc(bufferCount, stack);
@@ -1080,6 +1082,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             if (imageCount > 0) {
                 if (offStack) {
                     heapImages = MemoryUtil.nmemCalloc(imageCount, VkImageMemoryBarrier2KHR.SIZEOF);
+                    if (heapImages == 0) throw new OutOfMemoryError("nmemCalloc 失败: image barriers=" + imageCount);
                     imageBarriers = VkImageMemoryBarrier2KHR.create(heapImages, imageCount);
                 } else {
                     imageBarriers = VkImageMemoryBarrier2KHR.calloc(imageCount, stack);
