@@ -74,6 +74,8 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
         // 启动时说明这一局用哪种绑定去重组合：日志自己回答"这是开着去重跑的，还是关着跑的"。
         LavaFlowLog.configSummary();
         LavaFlowElision.logConfiguration();
+        // 布局实验的开关必须在日志里能看见，否则 A/B 跑完分不清哪一局是哪种模式。
+        LavaFlowLog.info("config", "attachmentGeneral=" + LavaFlowVk.attachmentGeneral());
         LavaFlowSync.logConfiguration();
         this.context = new LavaFlowVulkanContext();
         context.attachDevice(this);
