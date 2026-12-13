@@ -614,18 +614,18 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
 
     private void createDevice() {
         try {
-            createDeviceAttempt(false);
+            createDeviceOnce();
         } catch (RuntimeException failure) {
             // sync2 特性启用失败会把设备整个建不起来（CI 的软件驱动就干过），关掉它重试一次。
             if (!synchronization2) throw failure;
             LOGGER.log(System.Logger.Level.WARNING,
                     "启用 synchronization2 失败（{0}），关掉它重试", failure.getMessage());
             synchronization2 = false;
-            createDeviceAttempt(true);
+            createDeviceOnce();
         }
     }
 
-    private void createDeviceAttempt(boolean retry) {
+    private void createDeviceOnce() {
         try (MemoryStack stack = stackPush()) {
             int count = graphicsFamily == presentFamily ? 1 : 2;
             VkDeviceQueueCreateInfo.Buffer queues = VkDeviceQueueCreateInfo.calloc(count, stack);
