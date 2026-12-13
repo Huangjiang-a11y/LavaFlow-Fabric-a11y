@@ -1592,22 +1592,54 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         MemoryUtil.memCopy(MemoryUtil.memAddress(packedCommands), MemoryUtil.memAddress(parameters.data()),
                 packedCommands.remaining());
         GpuBufferSlice slice = parameters.slice();
-        // 一次 indirect 最多带 limits.maxDrawIndirectCount 条；超了就按上限切开分几条发。
-        // PanVK 报 65535，Mali 那台报 1（那种设备根本不会走到这里，多绘制特性是 false）。
-        long handle = ((LavaFlowGpuBuffer) slice.buffer()).handle();
-        int maxBatch = Math.max(1, context.maxDrawIndirectCount());
-        int emitted = 0;
-        while (emitted < packed) {
-            int chunk = Math.min(packed - emitted, maxBatch);
-            vkCmdDrawIndexedIndirect(commandBuffer, handle,
-                    slice.offset() + (long) emitted * VkDrawIndexedIndirectCommand.SIZEOF,
-                    chunk, VkDrawIndexedIndirectCommand.SIZEOF);
-            emitted += chunk;
-        }
+        vkCmdDrawIndexedIndirectClamped(commandBuffer, ((LavaFlowGpuBuffer) slice.buffer()).handle(),
+                slice.offset(), packed);
         LavaFlowFrameStats.indirectNative(packed);
     }
 
     @Override public void multiDrawIndexed(PointerBuffer buffers, IntBuffer counts, IntBuffer baseVertices, int instanceCount) { unsupported(); }
+    /**
+     * 按 limits.maxDrawIndirectCount 把一次 indirect 切成若干条合法下发。
+     *
+     * <p>超限是非法调用，驱动通常只执行前 N 条，表现为地形缺块。PanVK 报 65535；
+     * Mali-G76 报 1 且 multiDrawIndirect=false，那种设备根本走不到这里。
+     */
+    private void vkCmdDrawIndexedIndirectClamped(VkCommandBuffer commandBuffer, long handle,
+                                                 long offset, int count) {
+        int maxBatch = Math.max(1, context.maxDrawIndirectCount());
+        if (count <= maxBatch) {
+            vkCmdDrawIndexedIndirect(commandBuffer, handle, offset, count,
+                    VkDrawIndexedIndirectCommand.SIZEOF);
+            return;
+        }
+        int emitted = 0;
+        while (emitted < count) {
+            int chunk = Math.min(count - emitted, maxBatch);
+            vkCmdDrawIndexedIndirect(commandBuffer, handle,
+                    offset + (long) emitted * VkDrawIndexedIndirectCommand.SIZEOF,
+                    chunk, VkDrawIndexedIndirectCommand.SIZEOF);
+            emitted += chunk;
+        }
+    }
+
+    /** 非索引版的同一件事：drawCount 也受 maxDrawIndirectCount 限制。 */
+    private void vkCmdDrawIndirectClamped(VkCommandBuffer commandBuffer, long handle,
+                                          long offset, int count) {
+        int maxBatch = Math.max(1, context.maxDrawIndirectCount());
+        if (count <= maxBatch) {
+            vkCmdDrawIndirect(commandBuffer, handle, offset, count, VkDrawIndirectCommand.SIZEOF);
+            return;
+        }
+        int emitted = 0;
+        while (emitted < count) {
+            int chunk = Math.min(count - emitted, maxBatch);
+            vkCmdDrawIndirect(commandBuffer, handle,
+                    offset + (long) emitted * VkDrawIndirectCommand.SIZEOF,
+                    chunk, VkDrawIndirectCommand.SIZEOF);
+            emitted += chunk;
+        }
+    }
+
     @Override public void drawIndexedIndirect(GpuBufferSlice buffer, int count) {
         flushPendingBufferBarrier();
         if (encoder.hasPendingBarriersIn()) {
@@ -1618,8 +1650,9 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         if (DEBUG_DRAWS) logIndirectDraw(buffer, count);
         LavaFlowGpuBuffer parameters = (LavaFlowGpuBuffer) buffer.buffer();
         if (count <= 1 || context.multiDrawIndirect()) {
-            vkCmdDrawIndexedIndirect(encoder.commandBuffer(), parameters.handle(), buffer.offset(), count,
-                    VkDrawIndexedIndirectCommand.SIZEOF);
+            // drawCount 的上限是 limits.maxDrawIndirectCount，multiDrawIndirect 只说明它可以大于 1。
+            vkCmdDrawIndexedIndirectClamped(encoder.commandBuffer(), parameters.handle(),
+                    buffer.offset(), count);
             LavaFlowFrameStats.indirectNative(count);
             return;
         }
@@ -1703,8 +1736,8 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         noteDrawKind("drawIndirect");
         LavaFlowGpuBuffer parameters = (LavaFlowGpuBuffer) buffer.buffer();
         if (count <= 1 || context.multiDrawIndirect()) {
-            vkCmdDrawIndirect(encoder.commandBuffer(), parameters.handle(), buffer.offset(), count,
-                    VkDrawIndirectCommand.SIZEOF);
+            // 非索引版同样受 maxDrawIndirectCount 限制。
+            vkCmdDrawIndirectClamped(encoder.commandBuffer(), parameters.handle(), buffer.offset(), count);
             LavaFlowFrameStats.indirectNative(count);
             return;
         }
