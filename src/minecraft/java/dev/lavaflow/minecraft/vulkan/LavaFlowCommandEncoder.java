@@ -1001,6 +1001,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                                  VkMemoryBarrier.Buffer memory,
                                  VkBufferMemoryBarrier.Buffer buffers,
                                  VkImageMemoryBarrier.Buffer images) {
+        // 按携带的屏障类型归类，只在这里记一次——调用点有七八处，逐个加会漂。
+        if (images != null) LavaFlowFrameStats.imageBarrierRecorded();
+        else if (buffers != null) LavaFlowFrameStats.bufferBarrierRecorded();
+        else LavaFlowFrameStats.memoryBarrierRecorded();
         if (context.synchronization2() && !sync2Failed) {
             // 整段（结构体转换 + 调用）都圈进 try：转换那半段以前在 try 外面，
             // 一旦在那里抛异常，解码器状态被留在半截，游戏侧就会报

@@ -728,6 +728,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     }
 
     private void beginDynamic(MemoryStack stack, boolean resume) {
+        LavaFlowFrameStats.passBegun(resume);
         int colorSlots = colorSlotCount();
         RenderPassDescriptor.Attachment depth = depthAttachment();
         VkRenderingAttachmentInfo.Buffer colorAttachments = VkRenderingAttachmentInfo.calloc(colorSlots, stack);
@@ -797,6 +798,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     }
 
     private void beginLegacy(MemoryStack stack, boolean resume) {
+        LavaFlowFrameStats.passBegun(resume);
         int colorSlots = colorSlotCount();
         RenderPassDescriptor.Attachment depth = depthAttachment();
         int attachmentCount = depthView == null ? 0 : 1;
