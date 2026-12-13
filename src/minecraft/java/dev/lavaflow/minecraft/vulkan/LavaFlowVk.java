@@ -41,6 +41,12 @@ final class LavaFlowVk {
 
     static boolean attachmentGeneral() { return ATTACHMENT_GENERAL; }
 
+    /** 直接在 GENERAL 里清屏/回读（默认开；-Dlavaflow.clearGen=false 退回）。 */
+    private static final boolean CLEAR_GEN =
+            !"false".equalsIgnoreCase(System.getProperty("lavaflow.clearGen", "true"));
+
+    static boolean clearGen() { return CLEAR_GEN; }
+
     static int colorAttachmentLayout() {
         return ATTACHMENT_GENERAL ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     }
