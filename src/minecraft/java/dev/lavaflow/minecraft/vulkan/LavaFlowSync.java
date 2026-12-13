@@ -64,12 +64,23 @@ final class LavaFlowSync {
     /** 提交后立刻等这一次完成，把在飞提交压到 1（最强排序，代价是不再并行）。 */
     static final boolean SERIALIZE_SUBMIT = Boolean.getBoolean("lavaflow.serializeSubmit");
 
+    /**
+     * {@code submit()} 末尾那条全局屏障（8ae7c19，为修 Mali 上部分纹理闪烁加的）。
+     *
+     * <p>默认发（{@code submitBarrier=true}）。{@code -Dlavaflow.noSubmitBarrier=true} 跳过它做 A/B：
+     * 它每提交固定发 1 条，在 {@code [lavaflow:sync]} 里占 {@code copy=1.0 submits=1.0} 那一份；
+     * 跳过尾巴后若纹理闪烁回来，说明这条至今仍在干活，就此保留；若画面干净且 {@code p50}
+     * 真的下降，再改为默认不发（并留 {@code -Dlavaflow.submitBarrier=true} 恢复）。
+     */
+    static final boolean SUBMIT_BARRIER = !Boolean.getBoolean("lavaflow.noSubmitBarrier");
+
     private LavaFlowSync() {}
 
     static void logConfiguration() {
         LavaFlowLog.info("config", "sync copyBarrier=" + (NARROW_BARRIER ? "narrow(legacy)"
         : "global(" + (COPY_BARRIER_EAGER ? "eager" : "deferred") + ", per copy)")
                         + " warBarrier=" + COPY_WAR_BARRIER
-                        + " serializeSubmit=" + SERIALIZE_SUBMIT);
+                        + " serializeSubmit=" + SERIALIZE_SUBMIT
+                        + " submitBarrier=" + SUBMIT_BARRIER);
     }
 }
