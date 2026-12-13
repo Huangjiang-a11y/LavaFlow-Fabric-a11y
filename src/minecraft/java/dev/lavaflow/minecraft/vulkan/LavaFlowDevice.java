@@ -55,6 +55,7 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
         LavaFlowLog.configSummary();
         LavaFlowElision.logConfiguration();
         LavaFlowLog.info("config", "attachmentGeneral=" + LavaFlowVk.attachmentGeneral());
+        LavaFlowLog.info("config", "clearGen=" + LavaFlowVk.clearGen());
         LavaFlowSync.logConfiguration();
         this.context = new LavaFlowVulkanContext();
         this.descriptorCache = new LavaFlowDescriptorCache(context, this);
