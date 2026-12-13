@@ -63,6 +63,14 @@ final class LavaFlowVk {
         return ATTACHMENT_GENERAL ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     }
 
+    /**
+     * 图片拷贝的目的布局。附件统一 GENERAL 时，拷贝直接写进 GENERAL，省掉 TRANSFER_DST 的来回转换。
+     * 与 26.4 同源（d663a5e）。
+     */
+    static int copyDstLayout() {
+        return ATTACHMENT_GENERAL ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    }
+
     static int sampledLayout() {
         if (ATTACHMENT_GENERAL) return VK_IMAGE_LAYOUT_GENERAL;
         return SAMPLED_READ_ONLY ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
