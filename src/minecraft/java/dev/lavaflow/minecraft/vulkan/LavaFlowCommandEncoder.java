@@ -931,6 +931,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                                  VkMemoryBarrier.Buffer memory,
                                  VkBufferMemoryBarrier.Buffer buffers,
                                  VkImageMemoryBarrier.Buffer images) {
+        // 按携带的屏障类型归类，只在这里记一次。
+        if (images != null) LavaFlowFrameStats.imageBarrierRecorded();
+        else if (buffers != null) LavaFlowFrameStats.bufferBarrierRecorded();
+        else LavaFlowFrameStats.memoryBarrierRecorded();
         if (context.synchronization2() && !sync2Failed) {
             try {
                 emitBarrier2(srcStage, dstStage, stack, memory, buffers, images);

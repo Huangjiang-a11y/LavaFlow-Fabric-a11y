@@ -60,6 +60,16 @@ public final class LavaFlowFrameStats {
     private static long descriptorInvalidations;
     private static long descriptorInvalidationsAtReport;
     private static long barriers;
+    private static long imageBarriers;
+    private static long bufferBarriers;
+    private static long memoryBarriers;
+    private static long imageBarriersAtReport;
+    private static long bufferBarriersAtReport;
+    private static long memoryBarriersAtReport;
+    private static long resumesAtReport;
+    private static long passesBegunAtReport;
+    private static long resumes;
+    private static long passesBegun;
     private static long barriersAtReport;
     private static long copyBarriers;
     private static long copyBarriersAtReport;
@@ -157,6 +167,31 @@ public final class LavaFlowFrameStats {
     public static void barrierRecorded() {
         if (!ENABLED) return;
         barriers++;
+    }
+
+    /** 图片布局转换的屏障；与 buffer 写屏障分开计，因为两者的代价来自不同的机制。 */
+    public static void imageBarrierRecorded() {
+        if (!ENABLED) return;
+        imageBarriers++;
+    }
+
+    /** 缓冲屏障（拷贝前、以及通道外的一次性写屏障）。 */
+    public static void bufferBarrierRecorded() {
+        if (!ENABLED) return;
+        bufferBarriers++;
+    }
+
+    /** 只带内存屏障的全局改写屏障。 */
+    public static void memoryBarrierRecorded() {
+        if (!ENABLED) return;
+        memoryBarriers++;
+    }
+
+    /** 打开一份通道；{@code resume} 表示它接着上一份通道已经画过的内容（loadOp=LOAD）。 */
+    public static void passBegun(boolean resume) {
+        if (!ENABLED) return;
+        passesBegun++;
+        if (resume) resumes++;
     }
 
     /** Counts one wide memory barrier emitted after buffer copies. */
@@ -535,6 +570,11 @@ public final class LavaFlowFrameStats {
         descriptorInvalidationsAtReport = descriptorInvalidations;
         barriersAtReport = barriers;
         copyBarriersAtReport = copyBarriers;
+        imageBarriersAtReport = imageBarriers;
+        bufferBarriersAtReport = bufferBarriers;
+        memoryBarriersAtReport = memoryBarriers;
+        resumesAtReport = resumes;
+        passesBegunAtReport = passesBegun;
         uploadCallsAtReport = uploadCalls;
         uploadBytesAtReport = uploadBytes;
         indirectNativeAtReport = indirectNative;
@@ -646,8 +686,15 @@ public final class LavaFlowFrameStats {
                 bindsPerFrame, rebindRatio, bindRecordsPerFrame, vertexBindsPerFrame,
                 vertexBindCallsPerFrame, vertexRebindRatio, pushesPerFrame, uniformChangesPerFrame));
         StringBuilder sync = new StringBuilder("[lavaflow:sync] ").append(String.format(
-                "barriers=%.1f copy=%.1f submits=%.1f up=%.1f upKB=%.0f", barriersPerFrame,
-                copyBarriersPerFrame, submitsPerFrame, uploadsPerFrame, uploadKbPerFrame));
+                "barriers=%.1f (image=%.1f buf=%.1f mem=%.1f) copy=%.1f submits=%.1f up=%.1f upKB=%.0f"
+                        + " resume=%.1f/%.1f",
+                barriersPerFrame,
+                framesSince == 0 ? 0 : (imageBarriers - imageBarriersAtReport) / (double) framesSince,
+                framesSince == 0 ? 0 : (bufferBarriers - bufferBarriersAtReport) / (double) framesSince,
+                framesSince == 0 ? 0 : (memoryBarriers - memoryBarriersAtReport) / (double) framesSince,
+                copyBarriersPerFrame, submitsPerFrame, uploadsPerFrame, uploadKbPerFrame,
+                framesSince == 0 ? 0 : (resumes - resumesAtReport) / (double) framesSince,
+                framesSince == 0 ? 0 : (passesBegun - passesBegunAtReport) / (double) framesSince));
         if (indirectNativePerFrame + indirectExpandedPerFrame + indirectSplitPerFrame
                 + indirectSkippedPerFrame > 0) {
             sync.append(String.format(" indirect=n%.1f/e%.1f/s%.1f/k%.1f", indirectNativePerFrame,

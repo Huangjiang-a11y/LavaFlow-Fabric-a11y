@@ -330,7 +330,6 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         return false;
     }
 
-    /** The frontend's name for this pass, used as the key of the per-pass GPU breakdown. */
     /** 核心 1.3 与扩展 1.1 是两个入口名；实例按 1.1 创建时核心名字不会被导出。 */
     private void cmdBeginRendering(VkCommandBuffer commandBuffer, VkRenderingInfo info) {
         if (context.core13()) org.lwjgl.vulkan.VK13.vkCmdBeginRendering(commandBuffer, info);
@@ -342,6 +341,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         else vkCmdEndRenderingKHR(commandBuffer);
     }
 
+    /** The frontend's name for this pass, used as the key of the per-pass GPU breakdown. */
     private String passLabel() {
         var label = descriptor.label();
         String value = label == null ? null : label.get();
@@ -349,6 +349,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
     }
 
     private void beginDynamic(MemoryStack stack, boolean resume) {
+        LavaFlowFrameStats.passBegun(resume);
         List<RenderPassDescriptor.Attachment<Optional<Vector4fc>>> colors = descriptor.colorAttachments();
         RenderPassDescriptor.Attachment<OptionalDouble> depth = descriptor.depthAttachment();
         VkRenderingAttachmentInfo.Buffer colorAttachments = VkRenderingAttachmentInfo.calloc(colors.size(), stack);
@@ -391,6 +392,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
     }
 
     private void beginLegacy(MemoryStack stack, boolean resume) {
+        LavaFlowFrameStats.passBegun(resume);
         List<RenderPassDescriptor.Attachment<Optional<Vector4fc>>> colors = descriptor.colorAttachments();
         RenderPassDescriptor.Attachment<OptionalDouble> depth = descriptor.depthAttachment();
         int attachmentCount = depthView == null ? 0 : 1;
