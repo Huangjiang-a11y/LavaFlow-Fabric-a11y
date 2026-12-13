@@ -61,6 +61,7 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
         // 启动时说明这一局用的是哪种拷贝后屏障：日志自己回答"这是开着旧窄屏障跑的，还是默认的全局屏障"。
         LavaFlowLog.configSummary();
         LavaFlowElision.logConfiguration();
+        LavaFlowLog.info("config", "attachmentGeneral=" + LavaFlowVk.attachmentGeneral());
         LavaFlowSync.logConfiguration();
         this.context = new LavaFlowVulkanContext(window);
         this.shaderSource = shaderSource;

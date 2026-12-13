@@ -231,10 +231,10 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
             encoder.transitionBatchEnd();
         }
         for (LavaFlowGpuTextureView view : colorViews) {
-            if (view != null) encoder.transition(view.texture(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            if (view != null) encoder.transition(view.texture(), LavaFlowVk.colorAttachmentLayout());
         }
         if (depthView != null) {
-            encoder.transition(depthView.texture(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            encoder.transition(depthView.texture(), LavaFlowVk.depthAttachmentLayout());
         }
         if (!LAYOUT_DEBUG.isEmpty()) debugValidateLayouts();
         // Outside the render pass on purpose: the timestamps bracket begin..end, and recording them inside
@@ -363,7 +363,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
             }
             boolean clear = !resume && attachment.clearValue().isPresent();
             renderingAttachment.imageView(colorViews[i].handle())
-                    .imageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                    .imageLayout(LavaFlowVk.colorAttachmentLayout())
                     .loadOp(clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD)
                     .storeOp(VK_ATTACHMENT_STORE_OP_STORE);
             if (clear) {
@@ -376,7 +376,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         if (depthView != null) {
             boolean clear = !resume && depth.clearValue().isPresent();
             depthAttachment = VkRenderingAttachmentInfo.calloc(stack).sType$Default()
-                    .imageView(depthView.handle()).imageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                    .imageView(depthView.handle()).imageLayout(LavaFlowVk.depthAttachmentLayout())
                     .loadOp(clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD)
                     .storeOp(VK_ATTACHMENT_STORE_OP_STORE);
             if (clear) depthAttachment.clearValue().depthStencil()

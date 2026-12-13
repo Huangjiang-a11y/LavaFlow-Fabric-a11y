@@ -35,7 +35,22 @@ final class LavaFlowVk {
     private static final boolean SAMPLED_READ_ONLY =
             !"false".equalsIgnoreCase(System.getProperty("lavaflow.sampledReadOnlyLayout", "true"));
 
+    /** 附件一律用 GENERAL 布局（默认开；-Dlavaflow.attachmentGeneral=false 退回专用布局）。 */
+    private static final boolean ATTACHMENT_GENERAL =
+            !"false".equalsIgnoreCase(System.getProperty("lavaflow.attachmentGeneral", "true"));
+
+    static boolean attachmentGeneral() { return ATTACHMENT_GENERAL; }
+
+    static int colorAttachmentLayout() {
+        return ATTACHMENT_GENERAL ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+
+    static int depthAttachmentLayout() {
+        return ATTACHMENT_GENERAL ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    }
+
     static int sampledLayout() {
+        if (ATTACHMENT_GENERAL) return VK_IMAGE_LAYOUT_GENERAL;
         return SAMPLED_READ_ONLY ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
     }
 
