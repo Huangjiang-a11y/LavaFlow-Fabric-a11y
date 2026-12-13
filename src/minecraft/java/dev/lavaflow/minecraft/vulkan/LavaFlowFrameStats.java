@@ -90,6 +90,8 @@ public final class LavaFlowFrameStats {
     private static long passesBegun;
     private static long resumesAtReport;
     private static long passesBegunAtReport;
+    /** 按 (旧布局,新布局) 拆图片转换：通道本身不带这项信息时，只看总数分不清是哪条转换在涨。 */
+    private static final java.util.Map<String, Long> transitionPairs = new java.util.HashMap<>();
     // 每帧 barrier 变多时，需要知道是哪张纹理、哪种布局对在变多：只数总量只能说明"多了"，
     // 数不到"多在哪"。键是 "纹理标签 from->to"，报告里给增量最大的几条。
     private static final Map<String, Long> layoutTransitions = new ConcurrentHashMap<>();
@@ -248,6 +250,26 @@ public final class LavaFlowFrameStats {
     public static void memoryBarrierRecorded() {
         if (!ENABLED) return;
         memoryBarriers++;
+    }
+
+    public static void transitionPair(int from, int to) {
+        if (!ENABLED) return;
+        transitionPairs.merge(layoutShort(from) + "->" + layoutShort(to), 1L, Long::sum);
+    }
+
+    private static String layoutShort(int layout) {
+        return switch (layout) {
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED -> "UNDEF";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL -> "GEN";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL -> "COL";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL -> "DEP";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL -> "DSR";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL -> "SR";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL -> "TSRC";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL -> "TDST";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_PREINITIALIZED -> "PRE";
+            default -> "L" + layout;
+        };
     }
 
     /** 打开一份通道；{@code resume} 表示接着上一份通道已画的内容继续（loadOp=LOAD）。 */
@@ -832,6 +854,17 @@ public final class LavaFlowFrameStats {
         if (!passCounts.isEmpty()) {
             lines.add(passCountLine(framesSince));
             passCounts.clear();
+        }
+        if (!transitionPairs.isEmpty()) {
+            var entries = new java.util.ArrayList<>(transitionPairs.entrySet()).stream()
+                    .sorted((a, b) -> Long.compare(b.getValue(), a.getValue())).limit(6).toList();
+            StringBuilder sb = new StringBuilder("[lavaflow:trans] ");
+            for (var e : entries) {
+                sb.append(String.format(java.util.Locale.ROOT, "%s=%.1f ",
+                        e.getKey(), framesSince == 0 ? 0 : e.getValue() / (double) framesSince));
+            }
+            lines.add(sb.toString().trim());
+            transitionPairs.clear();
         }
         if (timedPasses != timedPassesAtReport) {
             lines.add("[lavaflow:gpu] " + passGpuLine(passesPerFrame, outsideMillisPerFrame));

@@ -1005,7 +1005,12 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                                  VkBufferMemoryBarrier.Buffer buffers,
                                  VkImageMemoryBarrier.Buffer images) {
         // 按携带的屏障类型归类，只在这里记一次——调用点有七八处，逐个加会漂。
-        if (images != null) LavaFlowFrameStats.imageBarrierRecorded();
+        if (images != null) {
+            LavaFlowFrameStats.imageBarrierRecorded();
+            for (org.lwjgl.vulkan.VkImageMemoryBarrier b : images) {
+                LavaFlowFrameStats.transitionPair(b.oldLayout(), b.newLayout());
+            }
+        }
         else if (buffers != null) LavaFlowFrameStats.bufferBarrierRecorded();
         else LavaFlowFrameStats.memoryBarrierRecorded();
         if (context.synchronization2() && !sync2Failed) {
