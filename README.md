@@ -150,7 +150,12 @@ featureLevel = clamp(min(vkEnumerateInstanceVersion, 设备 apiVersion), 1.1, 1.
 `-Dlavaflow.packMultiDraw=false` 可关。
 
 精确掩码（`-Dlavaflow.narrowCopyBarrier=true`）只在 26.4 上做过实验，两种负载（8 区块 29.07 ms / 32 区块
-73.65 ms）都量不出收益，因此没有移植到本分支。
+73.65 ms）都量不出收益，所以默认不启用，只保留开关做 A/B。
+
+**通道合并没有移植。** 26.2 合并的是 `Sky_disc` / `Sky_sun` / `Sky_moon`，这三个通道名只存在于 26.2 的
+Minecraft，26.3 的 jar 里搜不到，照搬白名单是永远匹配不上的死代码。26.4 那边试过 Main → Item in hand
+与 HUD 续画，都因为布局转换或水面闪烁不可行（见 26.4 的 `795ef14`），最后白名单清空。26.3 没有可合并的
+相邻同附件通道，所以不引入这套机制。
 
 ### 实测数据（Exynos 980 + PanVK）
 
