@@ -48,6 +48,20 @@ final class LavaFlowVk {
 
     static boolean attachmentGeneral() { return ATTACHMENT_GENERAL; }
 
+    /**
+     * 直接在 GENERAL 里清屏/回读的实验开关（-Dlavaflow.clearGen=true，默认关）。
+     *
+     * <p>动机是真机数据：附件统一 GENERAL 之后，每帧还剩约 2.9 对 GEN↔TRANSFER_DST 往返，
+     * 来自 {@code clearColorTexture} 系列老写法（转 TDST 清、再转回来），还有 1 条 GEN→TSRC
+     * 来自回读。vkCmdClear*Image 在 spec 上接受 GENERAL 布局，但 19.0.0 这台驱动以前有过
+     * "清屏落在旧布局上就静默丢弃" 的前科，所以必须 A/B 实测、默认关；测出增益再默认开，
+     * 画面要是花了就是它的锅，一看就知道而不是静默地错着。
+     */
+    private static final boolean CLEAR_GEN =
+            Boolean.getBoolean("lavaflow.clearGen");
+
+    static boolean clearGen() { return CLEAR_GEN; }
+
     static int colorAttachmentLayout() {
         return ATTACHMENT_GENERAL ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     }
