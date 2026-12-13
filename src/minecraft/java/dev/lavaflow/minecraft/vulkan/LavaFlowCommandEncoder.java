@@ -437,12 +437,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         }
         // Flush any barriers queued by the trailing clears before ending the command buffer
         try (MemoryStack stack = stackPush()) { flushPendingBarriersOut(stack); }
-        // 提交边界那条全局屏障（8ae7c19 修 Mali 纹理闪烁时加的）。默认保留；
-        // -Dlavaflow.noSubmitBarrier=true 只为 A/B 时跳过，测出闪烁就别开。
-        if (LavaFlowSync.SUBMIT_BARRIER) {
-            try (MemoryStack stack = stackPush()) {
-                memoryBarrier(stack);
-            }
+        try (MemoryStack stack = stackPush()) {
+            memoryBarrier(stack);
         }
         if (timestampPool != 0) {
             vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestampPool,
