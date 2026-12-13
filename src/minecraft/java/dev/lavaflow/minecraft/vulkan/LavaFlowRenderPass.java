@@ -530,7 +530,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                 LavaFlowGpuTexture texture = viewOfLayoutIndex(i);
                 // 与 legacyRenderPassLayout 的判据一致：只有跨子通道被当输入读（或当颜色写超过
                 // 一次）的附件才进 GENERAL，其余保持 COLOR_ATTACHMENT_OPTIMAL。
-                int want = layoutUsesGeneral(i)
+                int want = (layoutUsesGeneral(i) || LavaFlowVk.attachmentGeneral())
                         ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
                 if (texture != null && texture.layout() != want) {
                     encoder.transitionTo(texture, want);
@@ -542,13 +542,13 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                 if (view != null) {
                     // For dynamic rendering, skip swap chain (slot 0) - the render pass handles its layout
                     if (!(context.dynamicRendering() && i == 0)) {
-                        encoder.transitionTo(view.texture(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                        encoder.transitionTo(view.texture(), LavaFlowVk.colorAttachmentLayout());
                     }
                 }
             }
         }
         if (depthView != null) {
-            encoder.transitionTo(depthView.texture(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            encoder.transitionTo(depthView.texture(), LavaFlowVk.depthAttachmentLayout());
         }
         if (!LAYOUT_DEBUG.isEmpty()) debugValidateLayouts();
         // Outside the render pass on purpose: the timestamps bracket begin..end, and recording them inside
@@ -742,8 +742,8 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             }
             boolean clear = clears(attachment, resume);
             // Use texture's tracked layout for imageLayout (single source of truth)
-            // If UNDEFINED (new texture), use COLOR_ATTACHMENT_OPTIMAL
-            int layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            // If UNDEFINED (new texture), fall back to the attachment layout in use
+            int layout = LavaFlowVk.colorAttachmentLayout();
             if (colorViews[slot] != null) {
                 int tracked = colorViews[slot].texture().effectiveLayout();
                 if (tracked != VK_IMAGE_LAYOUT_UNDEFINED) layout = tracked;
@@ -762,9 +762,9 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         VkRenderingAttachmentInfo depthAttachment = null;
         if (depthView != null) {
             // Use texture's tracked layout for imageLayout (effectiveLayout includes pending)
-            // If UNDEFINED (new texture), use DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+            // If UNDEFINED (new texture), fall back to the attachment layout in use
             int depthLayout = depthView.texture().effectiveLayout();
-            if (depthLayout == VK_IMAGE_LAYOUT_UNDEFINED) depthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            if (depthLayout == VK_IMAGE_LAYOUT_UNDEFINED) depthLayout = LavaFlowVk.depthAttachmentLayout();
             depthAttachment = VkRenderingAttachmentInfo.calloc(stack).sType$Default()
                     .imageView(depthView.handle()).imageLayout(depthLayout)
                     // 就地清深度时用 DONT_CARE 载入：省掉把旧 tile 读回来再整块覆盖的带宽。

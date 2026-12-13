@@ -1031,7 +1031,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 int format = colorFormats[i];
                 if (format == VK_FORMAT_UNDEFINED) {
                     colorReferences.get(i).attachment(VK_ATTACHMENT_UNUSED)
-                            .layout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                            .layout(LavaFlowVk.colorAttachmentLayout());
                     continue;
                 }
                 attachments.get(attachmentIndex).format(format).samples(VK_SAMPLE_COUNT_1_BIT)
@@ -1039,10 +1039,10 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                         .storeOp(colorStores[i] ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE)
                         .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
                         .stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
-                        .initialLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-                        .finalLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                        .initialLayout(LavaFlowVk.colorAttachmentLayout())
+                        .finalLayout(LavaFlowVk.colorAttachmentLayout());
                 colorReferences.get(i).attachment(attachmentIndex++)
-                        .layout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                        .layout(LavaFlowVk.colorAttachmentLayout());
             }
             VkAttachmentReference depthReference = null;
             if (depthFormat != VK_FORMAT_UNDEFINED) {
@@ -1051,10 +1051,10 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                         .storeOp(depthStore ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE)
                         .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
                         .stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
-                        .initialLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
-                        .finalLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+                        .initialLayout(LavaFlowVk.depthAttachmentLayout())
+                        .finalLayout(LavaFlowVk.depthAttachmentLayout());
                 depthReference = VkAttachmentReference.calloc(stack).attachment(attachmentIndex)
-                        .layout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+                        .layout(LavaFlowVk.depthAttachmentLayout());
             }
             VkSubpassDescription.Buffer subpass = VkSubpassDescription.calloc(1, stack);
             subpass.get(0).pipelineBindPoint(VK_PIPELINE_BIND_POINT_GRAPHICS)
@@ -1167,7 +1167,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 }
             }
             for (int i = 0; i < n; i++) if (colorUses[i] > 1) general[i] = true;
-            int colorLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            int colorLayout = LavaFlowVk.colorAttachmentLayout();
             VkAttachmentDescription.Buffer attachments = VkAttachmentDescription.calloc(n, stack);
             for (int i = 0; i < n; i++) {
                 boolean isDepth = i == depthLayoutIndex;

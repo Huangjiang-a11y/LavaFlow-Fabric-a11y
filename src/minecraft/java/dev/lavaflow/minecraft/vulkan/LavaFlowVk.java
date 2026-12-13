@@ -36,7 +36,28 @@ final class LavaFlowVk {
     private static final boolean SAMPLED_READ_ONLY =
             !"false".equalsIgnoreCase(System.getProperty("lavaflow.sampledReadOnlyLayout", "true"));
 
+    /**
+     * 附件一律用 GENERAL 布局（-Dlavaflow.attachmentGeneral=true，默认关，用来量布局转换的代价）。
+     *
+     * <p>动机：真机 8 区块那局每帧 image 屏障 9～19 条，全是被"写→采样→再写"逼出来的布局转换
+     * （图集交接最常见）。GENERAL 同时是合法附件布局和合法采样布局，于是这些转换全部退化成
+     * 空操作。代价是驱动可能因此关掉某些压缩路径，所以默认关、只做 A/B。
+     */
+    private static final boolean ATTACHMENT_GENERAL =
+            Boolean.getBoolean("lavaflow.attachmentGeneral");
+
+    static boolean attachmentGeneral() { return ATTACHMENT_GENERAL; }
+
+    static int colorAttachmentLayout() {
+        return ATTACHMENT_GENERAL ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+
+    static int depthAttachmentLayout() {
+        return ATTACHMENT_GENERAL ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    }
+
     static int sampledLayout() {
+        if (ATTACHMENT_GENERAL) return VK_IMAGE_LAYOUT_GENERAL;
         return SAMPLED_READ_ONLY ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
     }
 
