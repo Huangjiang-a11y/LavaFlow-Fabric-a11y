@@ -830,28 +830,42 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
                 packedCommands.remaining());
         GpuBufferSlice slice = parameters.slice();
         // 一次 indirect 最多带 limits.maxDrawIndirectCount 条；超了就按上限切开分几条发。
-        long handle = ((LavaFlowGpuBuffer) slice.buffer()).handle();
-        int maxBatch = Math.max(1, context.maxDrawIndirectCount());
-        int emitted = 0;
-        while (emitted < packed) {
-            int chunk = Math.min(packed - emitted, maxBatch);
-            vkCmdDrawIndexedIndirect(commandBuffer, handle,
-                    slice.offset() + (long) emitted * VkDrawIndexedIndirectCommand.SIZEOF,
-                    chunk, VkDrawIndexedIndirectCommand.SIZEOF);
-            emitted += chunk;
-        }
+        vkCmdDrawIndexedIndirectClamped(commandBuffer, ((LavaFlowGpuBuffer) slice.buffer()).handle(),
+                slice.offset(), packed);
         LavaFlowFrameStats.indirectNative(packed);
     }
 
     @Override public void multiDrawIndexed(PointerBuffer buffers, IntBuffer counts, IntBuffer baseVertices, int instanceCount) { unsupported(); }
+    /** 按 limits.maxDrawIndirectCount 把一次 indirect 切成若干条合法的下发。 */
+    private void vkCmdDrawIndexedIndirectClamped(VkCommandBuffer commandBuffer, long handle,
+                                                 long offset, int count) {
+        int maxBatch = Math.max(1, context.maxDrawIndirectCount());
+        if (count <= maxBatch) {
+            vkCmdDrawIndexedIndirect(commandBuffer, handle, offset, count,
+                    VkDrawIndexedIndirectCommand.SIZEOF);
+            return;
+        }
+        int emitted = 0;
+        while (emitted < count) {
+            int chunk = Math.min(count - emitted, maxBatch);
+            vkCmdDrawIndexedIndirect(commandBuffer, handle,
+                    offset + (long) emitted * VkDrawIndexedIndirectCommand.SIZEOF,
+                    chunk, VkDrawIndexedIndirectCommand.SIZEOF);
+            emitted += chunk;
+        }
+    }
+
     @Override public void drawIndexedIndirect(GpuBufferSlice buffer, int count) {
         seqDraws++;
         flushPendingBufferBarrier();
         pushDescriptors();
         LavaFlowGpuBuffer parameters = (LavaFlowGpuBuffer) buffer.buffer();
         if (count <= 1 || context.multiDrawIndirect()) {
-            vkCmdDrawIndexedIndirect(encoder.commandBuffer(), parameters.handle(), buffer.offset(), count,
-                    VkDrawIndexedIndirectCommand.SIZEOF);
+            // multiDrawIndirect 只说明 drawCount 可以大于 1，上限仍由 limits.maxDrawIndirectCount 管。
+            // 之前的打包路径已经按上限夹取了，这条调用方直接给 count 的路径漏掉了：超出上限是非法
+            // 下发，驱动"照做"时通常只执行前 maxDrawIndirectCount 条，地形会缺块。
+            vkCmdDrawIndexedIndirectClamped(encoder.commandBuffer(), parameters.handle(),
+                    buffer.offset(), count);
             LavaFlowFrameStats.indirectNative(count);
             return;
         }
