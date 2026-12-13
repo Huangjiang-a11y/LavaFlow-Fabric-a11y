@@ -853,7 +853,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     }
     @Override public void copyBufferToTexture(GpuBufferSlice source, int rowOffset, int imageOffset, int rowLength, int imageHeight, GpuTexture target, int x, int y, int width, int height, int mip, int layer) {
         flushBufferWriteBarrier();
-        LavaFlowGpuTexture texture = texture(target); transition(texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        LavaFlowGpuTexture texture = texture(target);
+        int dstLayout = LavaFlowVk.copyDstLayout();
+        transition(texture, dstLayout);
         flushPendingBarriersOut();
         long offset = source.offset() + (long)(rowOffset + imageOffset * rowLength) * target.getFormat().blockSize();
         try (MemoryStack stack = stackPush()) {
@@ -861,10 +863,11 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                     .bufferRowLength(rowLength).bufferImageHeight(imageHeight);
             copy.imageSubresource().aspectMask(LavaFlowVk.aspect(target.getFormat())).mipLevel(mip).baseArrayLayer(layer).layerCount(1);
             copy.imageOffset().set(x, y, 0); copy.imageExtent().set(width, height, 1);
-            vkCmdCopyBufferToImage(commandBuffer, buffer(source).handle(), texture.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy);
+            vkCmdCopyBufferToImage(commandBuffer, buffer(source).handle(), texture.handle(), dstLayout, copy);
         }
         if ((target.usage() & GpuTexture.USAGE_TEXTURE_BINDING) != 0) {
-            transition(texture, LavaFlowVk.sampledLayout());
+            int sampled = LavaFlowVk.sampledLayout();
+            if (dstLayout != sampled) transition(texture, sampled);
         }
     }
     @Override public void copyTextureToBuffer(GpuTexture source, GpuBuffer target, long offset, Runnable callback, int mip) {
@@ -946,7 +949,12 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                                  VkBufferMemoryBarrier.Buffer buffers,
                                  VkImageMemoryBarrier.Buffer images) {
         // 按携带的屏障类型归类，只在这里记一次。
-        if (images != null) LavaFlowFrameStats.imageBarrierRecorded();
+        if (images != null) {
+            LavaFlowFrameStats.imageBarrierRecorded();
+            for (org.lwjgl.vulkan.VkImageMemoryBarrier b : images) {
+                LavaFlowFrameStats.transitionPair(b.oldLayout(), b.newLayout());
+            }
+        }
         else if (buffers != null) LavaFlowFrameStats.bufferBarrierRecorded();
         else LavaFlowFrameStats.memoryBarrierRecorded();
         if (context.synchronization2() && !sync2Failed) {

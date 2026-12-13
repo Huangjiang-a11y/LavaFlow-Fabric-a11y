@@ -73,6 +73,8 @@ public final class LavaFlowFrameStats {
     private static long barriersAtReport;
     private static long copyBarriers;
     private static long copyBarriersAtReport;
+    /** 按 (旧布局,新布局) 拆图片转换：只看总数分不清是哪条转换在涨。与 26.4 同源（b75d008）。 */
+    private static final java.util.Map<String, Long> transitionPairs = new java.util.HashMap<>();
     /**
      * 每帧的上传笔数与字节数。区块网格上传在驱动基准里是 0.35 ms 一次（比一次绘制贵十倍），
      * 但那只说明单次贵，说明不了一帧里有几次。这两个计数是回答后者的：真机上一帧到底传了多少，
@@ -198,6 +200,26 @@ public final class LavaFlowFrameStats {
     public static void copyBarrierRecorded() {
         if (!ENABLED) return;
         copyBarriers++;
+    }
+
+    public static void transitionPair(int from, int to) {
+        if (!ENABLED) return;
+        transitionPairs.merge(layoutShort(from) + "->" + layoutShort(to), 1L, Long::sum);
+    }
+
+    private static String layoutShort(int layout) {
+        return switch (layout) {
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED -> "UNDEF";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL -> "GEN";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL -> "COL";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL -> "DEP";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL -> "DSR";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL -> "SR";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL -> "TSRC";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL -> "TDST";
+            case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_PREINITIALIZED -> "PRE";
+            default -> "L" + layout;
+        };
     }
 
     /**
@@ -688,6 +710,17 @@ public final class LavaFlowFrameStats {
         if (!passCounts.isEmpty()) {
             lines.add(passCountLine(framesSince));
             passCounts.clear();
+        }
+        if (!transitionPairs.isEmpty()) {
+            var entries = new java.util.ArrayList<>(transitionPairs.entrySet()).stream()
+                    .sorted((a, b) -> Long.compare(b.getValue(), a.getValue())).limit(6).toList();
+            StringBuilder sb = new StringBuilder("[lavaflow:trans] ");
+            for (var e : entries) {
+                sb.append(String.format(java.util.Locale.ROOT, "%s=%.1f ",
+                        e.getKey(), framesSince == 0 ? 0 : e.getValue() / (double) framesSince));
+            }
+            lines.add(sb.toString().trim());
+            transitionPairs.clear();
         }
         if (timedPasses != timedPassesAtReport) {
             lines.add("[lavaflow:gpu] " + passGpuLine(passesPerFrame, outsideMillisPerFrame));
