@@ -14,13 +14,19 @@ import static org.lwjgl.vulkan.VK10.*;
 
 class LavaFlowVkTest {
 
-    // sampled layout: the default is the read-only layout, =false is the way back
+    // 附件布局：默认 GENERAL（-Dlavaflow.attachmentGeneral=false 才退回各专用布局）
+    //
+    // 实测理由（官方 Mali 驱动，同位置 20 秒）：附件与采样都用 GENERAL 之后，图集"写→采样→再写"
+    // 的布局转换退化成空操作，p50 从 8.2~11.1 ms 降到 6.4~8.8 ms，fps 90~122 → 113~155。
+    // 这两条断言钉的是默认值本身；要改回去，得带着同场景的对照数据。
 
-    @Test void sampledLayoutIsShaderReadOnlyByDefault() {
-        assertEquals(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, LavaFlowVk.sampledLayout(),
-                "采样纹理默认停在 SHADER_READ_ONLY_OPTIMAL（0.1.8-alpha 起），=false 才退回 GENERAL。"
-                        + "这条断言钉的是默认值本身——要改它，得带着同场景两个布局的 gpu_ms 对照来改。"
-                        + "（若本 JVM 设了这个属性，这条会红，那是故意的：开关被谁动过要看得见。）");
+    @Test void attachmentLayoutsAreGeneralByDefault() {
+        assertEquals(VK_IMAGE_LAYOUT_GENERAL, LavaFlowVk.colorAttachmentLayout(),
+                "颜色附件默认用 GENERAL");
+        assertEquals(VK_IMAGE_LAYOUT_GENERAL, LavaFlowVk.depthAttachmentLayout(),
+                "深度附件默认用 GENERAL");
+        assertEquals(VK_IMAGE_LAYOUT_GENERAL, LavaFlowVk.sampledLayout(),
+                "采样布局跟随附件布局，同为 GENERAL，否则转换又回来了");
     }
 
     // bufferUsage: bit-flag remapping, no GPU dependency
