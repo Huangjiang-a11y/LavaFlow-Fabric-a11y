@@ -56,6 +56,16 @@ final class LavaFlowVk {
         return ATTACHMENT_GENERAL ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     }
 
+    /**
+     * 图片拷贝的目的布局。附件统一 GENERAL 时，拷贝直接写进 GENERAL，省掉 TRANSFER_DST 的来回转换。
+     *
+     * <p>真机数据：每帧 image 屏障 6 条，正好等于 3 次上传 × (TRANSFER_DST + 回采样) 两条。
+     * GENERAL 是 vkCmdCopyBufferToImage 的合法目的布局，贴图本来也停在 GENERAL，于是整段变成空操作。
+     */
+    static int copyDstLayout() {
+        return ATTACHMENT_GENERAL ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    }
+
     static int sampledLayout() {
         if (ATTACHMENT_GENERAL) return VK_IMAGE_LAYOUT_GENERAL;
         return SAMPLED_READ_ONLY ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;

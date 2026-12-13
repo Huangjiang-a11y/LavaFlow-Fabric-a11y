@@ -916,17 +916,20 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     }
     @Override public void copyBufferToTexture(GpuBufferSlice source, int rowOffset, int imageOffset, int rowLength, int imageHeight, GpuTexture target, int x, int y, int width, int height, int mip, int layer) {
         flushBufferWriteBarrier();
-        LavaFlowGpuTexture texture = texture(target); transitionTo(texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        LavaFlowGpuTexture texture = texture(target);
+        int dstLayout = LavaFlowVk.copyDstLayout();
+        transitionTo(texture, dstLayout);
         long offset = source.offset() + (long)(rowOffset + imageOffset * rowLength) * target.getFormat().blockSize();
         try (MemoryStack stack = stackPush()) {
             VkBufferImageCopy.Buffer copy = VkBufferImageCopy.calloc(1, stack).bufferOffset(offset)
                     .bufferRowLength(rowLength).bufferImageHeight(imageHeight);
             copy.imageSubresource().aspectMask(LavaFlowVk.aspect(target.getFormat())).mipLevel(mip).baseArrayLayer(layer).layerCount(1);
             copy.imageOffset().set(x, y, 0); copy.imageExtent().set(width, height, 1);
-            vkCmdCopyBufferToImage(commandBuffer, buffer(source).handle(), texture.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy);
+            vkCmdCopyBufferToImage(commandBuffer, buffer(source).handle(), texture.handle(), dstLayout, copy);
         }
         if ((target.usage() & GpuTexture.USAGE_TEXTURE_BINDING) != 0) {
-            transitionTo(texture, LavaFlowVk.sampledLayout());
+            int sampled = LavaFlowVk.sampledLayout();
+            if (dstLayout != sampled) transitionTo(texture, sampled);
         }
     }
     // 26.4 dropped both the Runnable callback and the whole-texture overload from CommandEncoderBackend:
