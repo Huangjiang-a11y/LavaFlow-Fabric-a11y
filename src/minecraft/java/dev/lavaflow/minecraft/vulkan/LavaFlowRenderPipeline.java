@@ -119,7 +119,68 @@ final class LavaFlowRenderPipeline implements BackendRenderPipeline {
      * at this point and is released by the frontend once compilation returns.
      */
     static LavaFlowRenderPipeline compile(LavaFlowDevice device, BackendRenderPipeline.CreateInfo createInfo) {
+        if (DEBUG_PIPELINES) logPipeline(createInfo);
         return new LavaFlowRenderPipeline(device, createInfo);
+    }
+
+    // 诊断开关：-Dlavaflow.debugPipelines=true 时每条管线创建打一行声明。顶点布局是这行的重点：
+    // binding 的 stride 和 attribute 的 offset/format 决定顶点怎么被读，布局与真正绑定的缓冲
+    // 对不上，画面就是"顶点读偏"。与 26.4 同源（26.3 的 CreateInfo 没有 subpass 字段，行里
+    // 相应两项省略）。
+    private static final boolean DEBUG_PIPELINES = Boolean.getBoolean("lavaflow.debugPipelines");
+    /** 诊断开关：强制所有管线不剔除，用来二分翻面问题在 cull 一侧还是深度/布局。 */
+    private static final boolean FORCE_NO_CULL = Boolean.getBoolean("lavaflow.noCull");
+
+    /** 管线请求的深度状态，一行里放得下的写法。 */
+    private static String describeDepth(DepthStencilState state) {
+        if (state == null) return "(none)";
+        return "test=" + state.depthTest() + " write=" + state.writeDepth()
+                + " biasC=" + state.depthBiasConstant() + " biasS=" + state.depthBiasScaleFactor();
+    }
+
+    /** 每个颜色目标的写掩码与混合，按声明顺序。 */
+    private static String describeBlend(List<ColorTargetState> targets) {
+        StringBuilder text = new StringBuilder(64);
+        for (int i = 0; i < targets.size(); i++) {
+            ColorTargetState target = targets.get(i);
+            if (i > 0) text.append(',');
+            if (target == null) {
+                text.append("(null)");
+                continue;
+            }
+            text.append("mask=0x").append(Integer.toHexString(LavaFlowVk.colorWriteMask(target)));
+            target.blendFunction().ifPresent(blend -> text.append(' ').append(blend));
+        }
+        return text.length() == 0 ? "(none)" : text.toString();
+    }
+
+    private static void logPipeline(BackendRenderPipeline.CreateInfo info) {
+        StringBuilder line = new StringBuilder(320);
+        line.append("pipeline ").append(info.name())
+                .append(" topology=").append(info.primitiveTopology())
+                .append(" cull=").append(info.cull())
+                .append(" cullVk=").append((FORCE_NO_CULL || !info.cull()) ? "NONE" : "BACK")
+                .append(" frontFace=CW")
+                .append(" polygon=").append(info.polygonMode())
+                .append(" pushConstants=").append(info.pushConstantsSize())
+                .append(" depth=").append(describeDepth(info.depthStencilState()))
+                .append(" colorTargets=").append(info.colorTargetStates().size())
+                .append(" blend=").append(describeBlend(info.colorTargetStates()))
+                .append(" vbufs=[");
+        for (var vb : info.vertexBuffers()) {
+            line.append("{slot=").append(vb.bufferSlot())
+                    .append(",stride=").append(vb.stride())
+                    .append(",stepRate=").append(vb.stepRate()).append('}');
+        }
+        line.append("] attrs=[");
+        for (var ab : info.attribBindings()) {
+            line.append("{slot=").append(ab.bufferSlot())
+                    .append(",loc=").append(ab.location())
+                    .append(",off=").append(ab.offset())
+                    .append(",fmt=").append(ab.format()).append('}');
+        }
+        line.append(']');
+        System.getLogger("LavaFlow.Pipeline").log(System.Logger.Level.INFO, line.toString());
     }
 
     /**
@@ -331,7 +392,7 @@ final class LavaFlowRenderPipeline implements BackendRenderPipeline {
             }
             VkPipelineRasterizationStateCreateInfo raster = VkPipelineRasterizationStateCreateInfo.calloc(stack).sType$Default()
                     .polygonMode(polygonMode)
-                    .cullMode(info.cull() ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE)
+                    .cullMode((FORCE_NO_CULL || !info.cull()) ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT)
                     .frontFace(VK_FRONT_FACE_CLOCKWISE).lineWidth(1.0f);
 
             VkPipelineDepthStencilStateCreateInfo depth = VkPipelineDepthStencilStateCreateInfo.calloc(stack).sType$Default();

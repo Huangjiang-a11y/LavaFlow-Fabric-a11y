@@ -54,6 +54,30 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private boolean transitionBatching;
     /** 本帧是否已经为拷贝发过 WAR 屏障（见 LavaFlowSync.COPY_WAR_BARRIER）。 */
     private boolean warBarrierDoneThisFrame;
+    /**
+     * {@code -Dlavaflow.forceIndirectExpand=true}：间接参数不走设备拷贝，直接写进它自己的常驻映射，
+     * 绘制时在 CPU 上读出来展开成普通绘制。与 26.4 同源。
+     */
+    private static final boolean FORCE_INDIRECT_EXPAND = Boolean.getBoolean("lavaflow.forceIndirectExpand");
+    /** -Dlavaflow.narrowCopyBarrier=true 时把通道外延迟屏障换成精确掩码，用来做 A/B。与 26.4 同源。 */
+    private static final boolean NARROW_COPY_BARRIER =
+            Boolean.getBoolean("lavaflow.narrowCopyBarrier");
+    /** 精确掩码写侧：传输、图形、计算。 */
+    private static final int COPY_SRC_STAGES = VK_PIPELINE_STAGE_TRANSFER_BIT
+            | VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    /** 精确掩码读侧：顶点/索引拉取、间接参数、各着色器阶段、传输。 */
+    private static final int COPY_DST_STAGES = VK_PIPELINE_STAGE_VERTEX_INPUT_BIT
+            | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT
+            | VK_PIPELINE_STAGE_TESSELLATION_CONTROL_SHADER_BIT
+            | VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT
+            | VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+            | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+    private static final int COPY_SRC_ACCESS = VK_ACCESS_TRANSFER_WRITE_BIT
+            | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    private static final int COPY_DST_ACCESS = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT
+            | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT
+            | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT
+            | VK_ACCESS_TRANSFER_READ_BIT;
     /** sync2 入口第一次被用到时打一行；失败过就整帧改走老入口。 */
     private boolean sync2Used;
     private boolean sync2Failed;
@@ -372,6 +396,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         try (MemoryStack stack = stackPush()) {
             memoryBarrier(stack);
         }
+        // 与 26.4 对齐：提交尾部屏障此前不计数。
+        LavaFlowFrameStats.barrierRecorded();
+        LavaFlowFrameStats.copyBarrierRecorded();
         if (timestampPool != 0) {
             vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestampPool,
                     slotIndex * 2 + 1);
@@ -728,6 +755,12 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         long size = source.remaining();
         if (size == 0) return;
         if (size > destination.length()) throw new IllegalArgumentException("Destination buffer slice is too small");
+        if (FORCE_INDIRECT_EXPAND && destination.buffer() instanceof LavaFlowGpuBuffer params
+                && (params.usage() & GpuBuffer.USAGE_INDIRECT_PARAMETERS) != 0
+                && params.writeMappedIfAvailable(destination.offset(), source)) {
+            // 字节已经落在 GPU 读的同一块内存里，主机副本为准；没有设备拷贝，也就没有要等的 TRANSFER。
+            return;
+        }
         // 自检交给 copyToBuffer 那一侧做：它读的是暂存区里即将被拷走的同一段字节。以前两头都扫，
         // 同一份顶点数据每笔上传被解析两遍，而区块网格的上传正在热路径上。
         LavaFlowFrameStats.bufferUploaded(size);
@@ -786,8 +819,12 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                         .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                         .buffer(buffer(destination).handle()).offset(destination.offset()).size(source.length());
                 pipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, destinationStages, stack, null, barrier, null);
+            } else if (LavaFlowSync.COPY_BARRIER_EAGER && !renderPassOpen) {
+                // 每笔拷贝后立刻发一条全局屏障（官方写法）。与 26.4 同源，默认关。
+                memoryBarrier(stack);
+                LavaFlowFrameStats.barrierRecorded();
+                LavaFlowFrameStats.copyBarrierRecorded();
             } else {
-                // 默认：官方式全局屏障（ALL_COMMANDS + MEMORY_READ|MEMORY_WRITE，两侧相同）。
                 // 默认：不再当场发全局屏障，只记下这笔写过的缓冲；下一个落账点（开通道、各类拷贝、
                 // 或通道内立刻补）再发。真机 A/B 证明窄屏障会漏同步，画面表现为半透明表面的几何
                 // 扭曲，见 LavaFlowSync 的说明。
@@ -902,12 +939,15 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                                  VkMemoryBarrier.Buffer memory,
                                  VkBufferMemoryBarrier.Buffer buffers,
                                  VkImageMemoryBarrier.Buffer images) {
-        // 图片转换对统计挂在入口：sync2 与老入口两条路都覆盖到。不带分类计数（26.3 没有那套），只记转换对。
+        // 按携带的屏障类型归类，只在这里记一次——调用点有七八处，逐个加会漂。与 26.4/26.2 同源。
         if (images != null) {
+            LavaFlowFrameStats.imageBarrierRecorded();
             for (org.lwjgl.vulkan.VkImageMemoryBarrier b : images) {
                 LavaFlowFrameStats.transitionPair(b.oldLayout(), b.newLayout());
             }
         }
+        else if (buffers != null) LavaFlowFrameStats.bufferBarrierRecorded();
+        else LavaFlowFrameStats.memoryBarrierRecorded();
         if (context.synchronization2() && !sync2Failed) {
             try {
                 emitBarrier2(srcStage, dstStage, stack, memory, buffers, images);
@@ -1049,10 +1089,19 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                         .srcAccessMask(VK_ACCESS_MEMORY_WRITE_BIT)
                         .dstAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
                 pipelineBarrier(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, stack, barrier, null, null);
+            } else if (NARROW_COPY_BARRIER && context.synchronization2()) {
+                // 精确掩码，与 26.4 同源（5f28cdb）：只对通道外的延迟屏障生效。
+                VkMemoryBarrier.Buffer barrier = VkMemoryBarrier.calloc(1, stack).sType$Default()
+                        .srcAccessMask(COPY_SRC_ACCESS)
+                        .dstAccessMask(COPY_DST_ACCESS);
+                pipelineBarrier(COPY_SRC_STAGES, COPY_DST_STAGES, stack, barrier, null, null);
             } else {
                 memoryBarrier(stack);
             }
         }
+        // 26.3 此前这两条都不计数（copy= 恒为 0）；与 26.4 对齐：发过就记。
+        LavaFlowFrameStats.barrierRecorded();
+        LavaFlowFrameStats.copyBarrierRecorded();
         bufferWriteBarrierPending = false;
         recentlyWrittenBuffers.clear();
     }
