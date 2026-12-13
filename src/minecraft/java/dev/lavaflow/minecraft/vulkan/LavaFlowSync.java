@@ -29,6 +29,12 @@ package dev.lavaflow.minecraft.vulkan;
 final class LavaFlowSync {
     /** 走旧写法：按用途位推出的窄屏障。默认 false，即使用官方那种全局屏障。 */
     static final boolean NARROW_BARRIER = Boolean.getBoolean("lavaflow.narrowBarrier");
+    /**
+     * 是否在每笔拷贝后立即发一条全局屏障（eager，官方写法）。默认关闭：攒到下一个落账点
+     * 合并发（deferred）。与 26.4 同源。
+     */
+    static final boolean COPY_BARRIER_EAGER =
+            "true".equals(System.getProperty("lavaflow.copyBarrierEager", "false"));
     /** 提交后立刻等这一次完成，把在飞提交压到 1（最强排序，代价是不再并行）。 */
     static final boolean SERIALIZE_SUBMIT = Boolean.getBoolean("lavaflow.serializeSubmit");
     /**
@@ -44,7 +50,7 @@ final class LavaFlowSync {
     private LavaFlowSync() {}
 
     static void logConfiguration() {
-        LavaFlowLog.info("config", "sync  copyBarrier=" + (NARROW_BARRIER ? "narrow(legacy)" : "global(official)")
+        LavaFlowLog.info("config", "sync  copyBarrier=" + (NARROW_BARRIER ? "narrow(legacy)" : "global(" + (COPY_BARRIER_EAGER ? "eager" : "deferred") + ")")
                         + " warBarrier=" + COPY_WAR_BARRIER
                         + " serializeSubmit=" + SERIALIZE_SUBMIT);
     }

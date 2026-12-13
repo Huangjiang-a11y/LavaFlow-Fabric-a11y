@@ -77,6 +77,10 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     /** 一次 vkCmdDrawIndexedIndirect 能带的批数上限；打包时按它夹取。 */
     private int maxDrawIndirectCount = 1;
     /** 实例实际声明的 API 版本；设备可用的版本级取它与设备 apiVersion 的较小者。 */
+    /** 仍然保留的强制开关：-Dlavaflow.dynamicRendering=true 在探测为否时也尝试启用。与 26.4 同源。 */
+    private static final boolean DYNAMIC_RENDERING_OPT_IN =
+            Boolean.getBoolean("lavaflow.dynamicRendering");
+
     private int instanceApiVersion = VK_API_VERSION_1_1;
     private int probedApiVersion;
     private int featureLevel;
@@ -526,7 +530,8 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     "LavaFlow capability probe: apiVersion={0}.{1}.{2} featureLevel={3}.{4} core1.3={5}",
                     apiVersion >>> 22, (apiVersion >>> 12) & 0x3FF, apiVersion & 0xFFF,
                     effectiveApiVersion >>> 22, (effectiveApiVersion >>> 12) & 0x3FF, core13);
-            boolean dynamicExtension = core13 || extensions.contains(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+            boolean dynamicExtension = core13 || DYNAMIC_RENDERING_OPT_IN
+                    || extensions.contains(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
             boolean divisorExtension = extensions.contains(VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
             VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicFeatures =
                     dynamicExtension && !core13

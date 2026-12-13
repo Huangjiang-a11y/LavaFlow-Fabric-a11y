@@ -59,7 +59,52 @@ final class LavaFlowRenderPipeline implements CompiledRenderPipeline, AutoClosea
     private final boolean dynamicUniforms;
     private boolean closed;
 
+    // 诊断开关：-Dlavaflow.debugPipelines=true 时每条管线创建打一行声明。与 26.4 同源；
+    // 26.2 的 RenderPipeline 没有 26.4 那套 CreateInfo，行里只有共有字段（拓扑/剔除/多边形/深度/混合）。
+    private static final boolean DEBUG_PIPELINES = Boolean.getBoolean("lavaflow.debugPipelines");
+    /** 诊断开关：强制所有管线不剔除，用来二分翻面问题在 cull 一侧还是深度/布局。 */
+    private static final boolean FORCE_NO_CULL = Boolean.getBoolean("lavaflow.noCull");
+    private static final System.Logger LOGGER = System.getLogger("LavaFlow.Pipeline");
+
+    /** 管线请求的深度状态，一行里放得下的写法。 */
+    private static String describeDepth(DepthStencilState state) {
+        if (state == null) return "(none)";
+        return "test=" + state.depthTest() + " write=" + state.writeDepth()
+                + " biasC=" + state.depthBiasConstant() + " biasS=" + state.depthBiasScaleFactor();
+    }
+
+    /** 每个颜色目标的写掩码与混合，按声明顺序。 */
+    private static String describeBlend(ColorTargetState[] targets) {
+        StringBuilder text = new StringBuilder(64);
+        for (int i = 0; i < targets.length; i++) {
+            ColorTargetState target = targets[i];
+            if (i > 0) text.append(',');
+            if (target == null) {
+                text.append("(null)");
+                continue;
+            }
+            text.append("mask=0x").append(Integer.toHexString(LavaFlowVk.colorWriteMask(target)));
+            target.blendFunction().ifPresent(blend -> text.append(' ').append(blend));
+        }
+        return text.length() == 0 ? "(none)" : text.toString();
+    }
+
+    private static void logPipeline(RenderPipeline info) {
+        StringBuilder line = new StringBuilder(256);
+        line.append("pipeline ").append(info.getLocation())
+                .append(" topology=").append(info.getPrimitiveTopology())
+                .append(" cull=").append(info.isCull())
+                .append(" cullVk=").append((FORCE_NO_CULL || !info.isCull()) ? "NONE" : "BACK")
+                .append(" frontFace=CW")
+                .append(" polygon=").append(info.getPolygonMode())
+                .append(" depth=").append(describeDepth(info.getDepthStencilState()))
+                .append(" colorTargets=").append(info.getColorTargetStates().length)
+                .append(" blend=").append(describeBlend(info.getColorTargetStates()));
+        LOGGER.log(System.Logger.Level.INFO, line.toString());
+    }
+
     LavaFlowRenderPipeline(LavaFlowDevice device, RenderPipeline info, ShaderSource source) {
+        if (DEBUG_PIPELINES) logPipeline(info);
         this.device = device;
         this.info = info;
         this.source = source;
@@ -359,7 +404,7 @@ final class LavaFlowRenderPipeline implements CompiledRenderPipeline, AutoClosea
             }
             VkPipelineRasterizationStateCreateInfo raster = VkPipelineRasterizationStateCreateInfo.calloc(stack).sType$Default()
                     .polygonMode(polygonMode)
-                    .cullMode(info.isCull() ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE)
+                    .cullMode((FORCE_NO_CULL || !info.isCull()) ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT)
                     .frontFace(VK_FRONT_FACE_CLOCKWISE).lineWidth(1.0f);
 
             VkPipelineDepthStencilStateCreateInfo depth = VkPipelineDepthStencilStateCreateInfo.calloc(stack).sType$Default();

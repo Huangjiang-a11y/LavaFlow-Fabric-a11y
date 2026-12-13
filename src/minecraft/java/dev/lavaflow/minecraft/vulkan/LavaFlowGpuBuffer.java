@@ -161,6 +161,19 @@ final class LavaFlowGpuBuffer extends GpuBuffer {
     void markGpuWritten() { hostAuthoritative = false; }
 
     /**
+     * 只给 {@code -Dlavaflow.forceIndirectExpand} 用：间接参数本来就由 CPU 生成，写进同一块
+     * 常驻映射，主机副本始终为准。与 26.4 同源。
+     */
+    boolean writeMappedIfAvailable(long offset, ByteBuffer source) {
+        long base = mappedPhysicalBase;
+        if (base == 0 || !hostVisible()) return false;
+        if (offset < 0 || offset + source.remaining() > size()) return false;
+        MemoryUtil.memCopy(MemoryUtil.memAddress(source), base + offset, source.remaining());
+        hostAuthoritative = true;
+        return true;
+    }
+
+    /**
      * 主机侧视图，只给诊断用：常驻映射是同一块 VkDeviceMemory 的地址，主机能读回自己刚写进去的字节，
      * 于是拷贝进 GPU 缓冲之前就能把源字节查一遍，不必等一次 GPU 回读。
      */

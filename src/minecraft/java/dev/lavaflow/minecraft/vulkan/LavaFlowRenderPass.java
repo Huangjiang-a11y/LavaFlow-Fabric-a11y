@@ -94,6 +94,69 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
     private final Map<String, GpuBufferSlice> uniforms = new HashMap<>();
     private final Map<String, TextureBinding> textures = new HashMap<>();
     private LavaFlowRenderPipeline pipeline;
+
+    // 诊断开关：-Dlavaflow.debugDraws=true 时记开头若干帧的间接绘制与地形绘制摘要。与 26.4 同源；
+    // 26.2 的 uniforms 是按名存的 Map，摘要行按条目打。
+    private static final boolean DEBUG_DRAWS = Boolean.getBoolean("lavaflow.debugDraws");
+    private static final java.util.Set<String> SEEN_DRAW_KINDS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final java.util.Set<String> SEEN_PIPELINES = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private static void notePipeline(String name) {
+        if (!DEBUG_DRAWS) return;
+        if (!SEEN_PIPELINES.add(name)) return;
+        System.getLogger("LavaFlow").log(System.Logger.Level.INFO, "pass-pipeline " + name);
+    }
+
+    private void noteDrawKind(String kind) {
+        if (!DEBUG_DRAWS) return;
+        if (!SEEN_DRAW_KINDS.add(kind)) return;
+        System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
+                "draw-kind " + kind + " pipeline=" + pipelineName());
+    }
+    private static long drawLogFrame = -1;
+    private static int drawLogThisFrame = 0;
+    private static final int TERRAIN_DRAW_LOG_CAP = 400;
+    private static int terrainDrawsLogged;
+
+    private void logIndexedDraw(int indexCount, int firstIndex, int baseVertex) {
+        String name = pipelineName();
+        if (!name.contains("terrain") && !name.contains("water")) return;
+        if (terrainDrawsLogged >= TERRAIN_DRAW_LOG_CAP
+                && !LavaFlowDataWatch.overlapping(LavaFlowFrameStats.totalFrames())) return;
+        terrainDrawsLogged++;
+        StringBuilder line = new StringBuilder(256);
+        line.append("terrain-draw #").append(terrainDrawsLogged)
+                .append(" frame=").append(LavaFlowFrameStats.totalFrames()).append(' ').append(name)
+                .append(" indexCount=").append(indexCount).append(" firstIndex=").append(firstIndex)
+                .append(" baseVertex=").append(baseVertex)
+                .append(" vbuf0=").append(Long.toHexString(encoder.boundVertexHandle(0)))
+                .append("+").append(encoder.boundVertexOffset(0))
+                .append(" ibuf=").append(Long.toHexString(encoder.boundIndexHandle()))
+                .append(" itype=").append(encoder.boundIndexType());
+        for (var e : uniforms.entrySet()) {
+            GpuBufferSlice slice = e.getValue();
+            if (slice != null) {
+                line.append(" u[").append(e.getKey()).append("]=")
+                        .append(Long.toHexString(((LavaFlowGpuBuffer) slice.buffer()).handle()))
+                        .append('@').append(slice.offset());
+            }
+        }
+        System.getLogger("LavaFlow").log(System.Logger.Level.INFO, line.toString());
+    }
+
+    private void logIndirectDraw(GpuBufferSlice buffer, int count) {
+        long frame = LavaFlowFrameStats.totalFrames();
+        if (frame > 240) return;
+        if (frame != drawLogFrame) {
+            drawLogFrame = frame;
+            drawLogThisFrame = 0;
+        }
+        if (drawLogThisFrame >= 3) return;
+        drawLogThisFrame++;
+        System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
+                "indirect pipeline=" + pipelineName()
+                        + " count=" + count + " offset=" + buffer.offset() + " frame=" + frame);
+    }
     private boolean descriptorsDirty = true;
     private LavaFlowGpuBuffer watchedVertexBuffer;
     private long watchedVertexOffset;
@@ -602,6 +665,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         boolean repeated = LavaFlowElision.PIPELINE && this.pipeline == resolved;
         LavaFlowFrameStats.pipelineBind(repeated);
         this.pipeline = resolved;
+        notePipeline(pipelineName());
         if (!this.pipeline.isValid()) throw new IllegalStateException("Pipeline is invalid: " + pipeline.getLocation());
         if (repeated) {
             // Only the recording is elided, never the validation above: this pipeline is already bound in the
@@ -722,6 +786,8 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         seqDraws++;
         flushPendingBufferBarrier();
         pushDescriptors();
+        noteDrawKind("drawIndexed");
+        if (DEBUG_DRAWS) logIndexedDraw(indexCount, firstIndex, baseVertex);
         if (LavaFlowDrawCheck.ENABLED) {
             LavaFlowDrawCheck.check(LavaFlowFrameStats.totalFrames(), pipelineName(),
                     watchedVertexBuffer, watchedVertexOffset, baseVertex, watchedIndexBuffer,
@@ -879,6 +945,8 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         seqDraws++;
         flushPendingBufferBarrier();
         pushDescriptors();
+        noteDrawKind("drawIndexedIndirect");
+        if (DEBUG_DRAWS) logIndirectDraw(buffer, count);
         LavaFlowGpuBuffer parameters = (LavaFlowGpuBuffer) buffer.buffer();
         if (count <= 1 || context.multiDrawIndirect()) {
             // multiDrawIndirect 只说明 drawCount 可以大于 1，上限仍由 limits.maxDrawIndirectCount 管。
@@ -963,6 +1031,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         seqDraws++;
         flushPendingBufferBarrier();
         pushDescriptors();
+        noteDrawKind("draw");
         vkCmdDraw(encoder.commandBuffer(), vertexCount, instanceCount, firstVertex, firstInstance);
     }
     @Override public void multiDraw(IntBuffer counts, int firstInstance, int instanceCount, int firstVertex) { unsupported(); }
@@ -970,6 +1039,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
     @Override public void drawIndirect(GpuBufferSlice buffer, int count) {
         flushPendingBufferBarrier();
         pushDescriptors();
+        noteDrawKind("drawIndirect");
         LavaFlowGpuBuffer parameters = (LavaFlowGpuBuffer) buffer.buffer();
         if (count <= 1 || context.multiDrawIndirect()) {
             // 非索引版同样受 maxDrawIndirectCount 限制。
