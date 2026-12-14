@@ -655,8 +655,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 && width == pendingW && height == pendingH
                 && (mergeable(label) || mergeable(pendingLabel))
                 && !label.equals(pendingLabel);
-        pendingPassEnd = false;
         if (same) {
+            pendingPassEnd = false;
             LavaFlowFrameStats.mergeTaken();
             String pair = pendingLabel + " -> " + label;
             if (mergePairsLogged.add(pair)) {
@@ -664,6 +664,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             }
             return true;
         }
+        // 不能先清 pendingPassEnd 再调 endPassNow：它开头就检查该标志，清早了通道根本不会结束，
+        // 下一份 vkCmdBeginRenderPass 就录在还开着的通道里。让 endPassNow 自己清。
         endPassNow();
         return false;
     }
