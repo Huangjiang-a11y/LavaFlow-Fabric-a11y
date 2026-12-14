@@ -29,12 +29,15 @@ final class LavaFlowTransientMemory implements TransientMemory {
     private int mappedUsed;
     private int gpuUsed;
     /**
-     * 两档都取在秒级：上一帧没轮到的块留约 60 帧，用过但近期不用的留 120 帧。
-     * 太短会因为一次短暂突刺反复分配 16 MiB 块（每块有 VkBuffer 分配 + 映射的固定成本），
-     * 太长则回到开局那个 48 MiB 长期不降的问题——实测高水位本身不大，稳态只有 1 块。
+     * 回收是巡检式的：每 {@link #TRIM_CHECK_FRAMES} 帧才扫一次块表，而不是每帧扫。
+     * 扫一次只有 1～3 个元素，本身几乎不花时间；真正贵的是回收后又要重新分配
+     * 16 MiB 块（VkBuffer 分配 + 映射有固定成本），所以阈值按秒给：
+     * 上一帧没轮到的块闲置 10 秒才还，用过但近期不用的闲置 20 秒才还。
+     * 实测高水位本身不大（稳态 1 块，突刺时最多 3 块），晚一点还不会一直占着不动。
      */
-    private static final long TRIM_SPARE_FRAMES = 60;
-    private static final long TRIM_IDLE_FRAMES = 120;
+    private static final long TRIM_CHECK_FRAMES = 600;
+    private static final long TRIM_SPARE_FRAMES = 600;
+    private static final long TRIM_IDLE_FRAMES = 1200;
 
     private static final class MappedBlock {
         final LavaFlowGpuBuffer buffer;
@@ -255,8 +258,11 @@ final class LavaFlowTransientMemory implements TransientMemory {
         // 之后就永久占着。真机数据：16MB(m1) 一次跳到 56MB(m3) 再不回落。
         // 这里把闲置超过 TRIM_IDLE_FRAMES 的尾块归还，只留第一块打底——回收发生在
         // prepareSlot 等过栅栏之后，块里的数据已经没人读了。
-        trim(mappedBlocks, true, mappedUsed);
-        trim(gpuBlocks, false, gpuUsed);
+        // 巡检节流：块表本来就只有一两项，但没必要每帧都扫；600 帧约 10 秒。
+        if (frame % TRIM_CHECK_FRAMES == 0) {
+            trim(mappedBlocks, true, mappedUsed);
+            trim(gpuBlocks, false, gpuUsed);
+        }
         mappedUsed = 0;
         gpuUsed = 0;
         for (MappedBlock block : mappedBlocks) block.offset = 0;
