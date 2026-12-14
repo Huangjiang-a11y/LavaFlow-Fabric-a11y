@@ -23,11 +23,16 @@ final class LavaFlowTransientMemory implements TransientMemory {
     private final List<GpuBlock> gpuBlocks = new ArrayList<>();
     private int mappedBlockIndex = -1;
     private int gpuBlockIndex = -1;
+    /** 帧号，recycle() 每次 +1；块闲置超过这个帧数就归还，只留一块打底。 */
+    private long frame;
+    private static final long TRIM_IDLE_FRAMES = 120;
 
     private static final class MappedBlock {
         final LavaFlowGpuBuffer buffer;
         final GpuBufferSlice.MappedView mapping;
         long offset;
+        /** 最后一次被分配到的帧号，供 recycle() 判断这块是不是闲置了。 */
+        long lastUsedFrame = -1;
 
         MappedBlock(LavaFlowGpuBuffer buffer, GpuBufferSlice.MappedView mapping) {
             this.buffer = buffer;
@@ -38,6 +43,7 @@ final class LavaFlowTransientMemory implements TransientMemory {
     private static final class GpuBlock {
         final LavaFlowGpuBuffer buffer;
         long offset;
+        long lastUsedFrame = -1;
 
         GpuBlock(LavaFlowGpuBuffer buffer) {
             this.buffer = buffer;
@@ -162,6 +168,7 @@ final class LavaFlowTransientMemory implements TransientMemory {
             mappedBlockIndex = nextIndex;
             offset = 0;
         }
+        block.lastUsedFrame = frame;
         block.offset = offset + size;
         ByteBuffer data = MemoryUtil.memByteBuffer(
                 MemoryUtil.memAddress(block.mapping.data()) + offset, (int)size);
@@ -188,6 +195,7 @@ final class LavaFlowTransientMemory implements TransientMemory {
             gpuBlockIndex = nextIndex;
             offset = 0;
         }
+        block.lastUsedFrame = frame;
         block.offset = offset + size;
         return block.buffer.slice(offset, size);
     }
@@ -231,10 +239,34 @@ final class LavaFlowTransientMemory implements TransientMemory {
     int gpuBlockCount() { return gpuBlocks.size(); }
 
     void recycle() {
+        frame++;
+        // 高水位只增不减是真问题：一次图集上传之类的突发能把某个槽抬到 3 块（48 MiB），
+        // 之后就永久占着。真机数据：16MB(m1) 一次跳到 56MB(m3) 再不回落。
+        // 这里把闲置超过 TRIM_IDLE_FRAMES 的尾块归还，只留第一块打底——回收发生在
+        // prepareSlot 等过栅栏之后，块里的数据已经没人读了。
+        trim(mappedBlocks, true);
+        trim(gpuBlocks, false);
         for (MappedBlock block : mappedBlocks) block.offset = 0;
         for (GpuBlock block : gpuBlocks) block.offset = 0;
         mappedBlockIndex = mappedBlocks.isEmpty() ? -1 : 0;
         gpuBlockIndex = gpuBlocks.isEmpty() ? -1 : 0;
+    }
+
+    /** 从尾部往前归还闲置块，永远保留第 0 块（每帧都要用，反复重建不划算）。 */
+    private void trim(List<?> blocks, boolean mapped) {
+        for (int i = blocks.size() - 1; i >= 1; i--) {
+            long lastUsed = mapped ? ((MappedBlock) blocks.get(i)).lastUsedFrame
+                    : ((GpuBlock) blocks.get(i)).lastUsedFrame;
+            if (frame - lastUsed <= TRIM_IDLE_FRAMES) continue;
+            if (mapped) {
+                MappedBlock block = (MappedBlock) blocks.remove(i);
+                block.mapping.close();
+                block.buffer.close();
+            } else {
+                GpuBlock block = (GpuBlock) blocks.remove(i);
+                block.buffer.close();
+            }
+        }
     }
 
     void destroy() {
