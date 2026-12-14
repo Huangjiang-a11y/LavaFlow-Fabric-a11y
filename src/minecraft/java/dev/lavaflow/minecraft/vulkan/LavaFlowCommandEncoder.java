@@ -77,6 +77,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private long pendingFramebuffer = -1;
     private int pendingX, pendingY, pendingW, pendingH;
     private String pendingLabel = "";
+    /** 挂起通道的计时槽：vkCmdWriteTimestamp 只许在通道外，推迟结束时不能照常写，留到 endPassNow。 */
+    private int pendingPassTimed = -1;
     // 上一个已结束通道（未挂起时用），供 beginLegacy 的候选诊断比对；submit 后清零。
     private String lastMergeLabel = "";
     private long lastMergeRenderPass = -1;
@@ -616,10 +618,14 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 && width == pendingW && height == pendingH && !nextHasClears
                 && (MERGEABLE.contains(label) || MERGEABLE.contains(pendingLabel))
                 && !label.equals(pendingLabel);
-        pendingPassEnd = false;
-        if (same) { LavaFlowFrameStats.mergeTaken(); return true; }
+        if (same) { pendingPassEnd = false; LavaFlowFrameStats.mergeTaken(); return true; }
+        // 不能先清 pendingPassEnd 再调 endPassNow：它开头就检查该标志（26.4 同源 bug，ac388e0）。
         endPassNow();
         return false;
+    }
+
+    void deferTimedPass(int pass) {
+        if (pendingPassTimed < 0) pendingPassTimed = pass;
     }
 
     /** 真正结束挂起的那份通道；布局转换的屏障真正发出之前、提交之前都必须先调。 */
@@ -632,6 +638,12 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             else org.lwjgl.vulkan.KHRDynamicRendering.vkCmdEndRenderingKHR(commandBuffer);
         } else {
             vkCmdEndRenderPass(commandBuffer);
+        }
+        // 通道真正结束了，现在才允许写时间戳。
+        if (pendingPassTimed >= 0) {
+            int pass = pendingPassTimed;
+            pendingPassTimed = -1;
+            endTimedPass(pass);
         }
     }
 

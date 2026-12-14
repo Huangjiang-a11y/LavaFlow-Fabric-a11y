@@ -372,7 +372,9 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             if (context.dynamicRendering()) cmdEndRendering(encoder.commandBuffer());
             else vkCmdEndRenderPass(encoder.commandBuffer());
         }
-        encoder.endTimedPass(timedPass);
+        // 推迟结束时不能写时间戳（只许在通道外），交给 endPassNow 在真正结束后补。
+        if (deferred) encoder.deferTimedPass(timedPass);
+        else encoder.endTimedPass(timedPass);
         timedPass = -1;
         // 写入型通道（贴图动画/光照）把一张图写完就结束，附件停在 COLOR_ATTACHMENT；下一份
         // 地形/实体通道采样同一张图时布局对不上，只能中途拆通道（Mali 上是一整屏 tile 的
