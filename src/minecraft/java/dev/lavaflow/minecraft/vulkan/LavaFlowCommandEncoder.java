@@ -108,21 +108,31 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     // 通道合并：只对白名单里的通道放行（Main 与 Item in hand 的附件集合完全一致）。
     // 真机数据：Item in hand 平均只有一笔绘制，却占整屏颜色+深度的读回写回，约 1.2 ms。
     private static final boolean PASS_MERGE = !Boolean.getBoolean("lavaflow.noPassMerge");
-    // 白名单：把所有真实通道都放进来，实测哪几对能合——每合上一对，stderr 打一行
-    // [lavaflow:merge] A -> B（同一对只报一次）。通配 "*" 不能用：验证层测试里的通道标签是
-    // 自定义的，放开后会把测试通道也挂起，撞上 vkCmdPipelineBarrier 的子依赖约束（VUID 07889）。
-    private static final java.util.Set<String> MERGEABLE = java.util.Set.of(
-            "Main", "Item in hand", "3d crosshair", "GUI before blur", "GUI after blur",
-            "Update light", "Cubemap", "Cuboid", "Sky", "Clouds");
-    /** 名字里带颜色的通道标签是每帧变化的（含纹理路径），只能按前缀认。 */
-    private static final String[] MERGE_PREFIXES = {"Animate ", "Post pass "};
+    // 通道合并白名单，默认空（不合并）。机制保留：挂起结束、续画、收尾都在。
+    //
+    // 放开过的实测（2026-12-14，Mali-G76）：把所有真实通道都放进白名单（枚举 + Animate/Post pass
+    // 前缀）后，启动约 15 秒后 vkWaitForFences 报 VK_ERROR_DEVICE_LOST，日志里没有一条合并记录。
+    // 原因不是某一对错，而是被推迟结束的通道还开着，间隔里的拷贝/查询重置等通道外命令被录了进去。
+    // 窄名单「Item in hand,3d crosshair」此前量过也是 0 次合并（两段之间必有布局转换），
+    // 默认开只剩推迟的风险、没有收益，所以默认关。
+    //
+    // 要再试：-Dlavaflow.passMergeLabels=Item in hand,3d crosshair；整体关：-Dlavaflow.noPassMerge=true。
+    // 真的合上了，sync 行 merge= 非零且 stderr 打 [lavaflow:merge]。
+    private static final java.util.Set<String> MERGEABLE = parseMergeableLabels();
+
+    private static java.util.Set<String> parseMergeableLabels() {
+        String v = System.getProperty("lavaflow.passMergeLabels", "");
+        if (v == null || v.isBlank()) return java.util.Set.of();
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        for (String part : v.split(",")) {
+            String t = part.trim();
+            if (!t.isEmpty()) out.add(t);
+        }
+        return java.util.Set.copyOf(out);
+    }
 
     private static boolean mergeable(String label) {
-        if (MERGEABLE.contains(label)) return true;
-        for (String prefix : MERGE_PREFIXES) {
-            if (label.startsWith(prefix)) return true;
-        }
-        return false;
+        return MERGEABLE.contains(label);
     }
 
     private boolean pendingPassEnd;
