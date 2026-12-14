@@ -689,6 +689,12 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         }
         // After the render pass ends, we can now safely flush in-pass barriers.
         try (MemoryStack stack = stackPush()) { flushPendingBarriersInAtEnd(stack); }
+        // 通道真正结束了，现在才允许写时间戳（vkCmdWriteTimestamp 只许在通道外）。
+        if (pendingPassTimed >= 0) {
+            int pass = pendingPassTimed;
+            pendingPassTimed = -1;
+            endTimedPass(pass);
+        }
     }
 
     void releasePass(LavaFlowRenderPass pass) {

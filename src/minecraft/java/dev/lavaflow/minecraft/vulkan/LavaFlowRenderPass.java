@@ -620,7 +620,9 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                 // 于是 Main 报出十七万笔这种明显不可能是真的数字。
                 seqDraws = 0;
             }
-            encoder.endTimedPass(timedPass);
+            // 推迟结束时不能写时间戳（只许在通道外），交给 endPassNow 在真正结束后补。
+            if (deferred) encoder.deferTimedPass(timedPass);
+            else encoder.endTimedPass(timedPass);
             timedPass = -1;
             // 贴图动画通道把整张 atlas 写成 TRANSFER_DST 后就结束了；紧接着的地形、实体、GUI
             // 通道要采样同一张图，布局对不上就只能把通道拆开——Mali 上这一拆是一整屏 tile 的
