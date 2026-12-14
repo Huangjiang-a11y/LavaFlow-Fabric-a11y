@@ -241,6 +241,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             readPassGpuTimes(index);
         }
         slot.transientMemory.recycle();
+        LavaFlowFrameStats.transientUsage(slot.transientMemory.mappedBytes(),
+                slot.transientMemory.gpuBytes(), slot.transientMemory.mappedBlockCount(),
+                slot.transientMemory.gpuBlockCount());
         check(vkResetCommandBuffer(slot.commandBuffer, 0), "vkResetCommandBuffer");
         try (MemoryStack stack = stackPush()) {
             VkCommandBufferBeginInfo begin = VkCommandBufferBeginInfo.calloc(stack).sType$Default()

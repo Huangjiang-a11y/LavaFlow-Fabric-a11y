@@ -73,6 +73,11 @@ public final class LavaFlowFrameStats {
     /** 真正续画成功的次数：白名单那一对合上了才不为 0。26.3 没有 passesBegun 那套计数，单独记。 */
     private static long mergeHits;
     private static long mergeHitsAtReport;
+    /** 瞬态内存高水位快照（mapped / device-local 的字节数与块数），每帧 prepareSlot 时更新。 */
+    private static long tmemMappedBytes;
+    private static long tmemGpuBytes;
+    private static int tmemMappedBlocks;
+    private static int tmemGpuBlocks;
     /** 按 (旧布局,新布局) 拆图片转换：只看总数分不清是哪条转换在涨。与 26.4 同源（b75d008）。 */
     private static final java.util.Map<String, Long> transitionPairs = new java.util.HashMap<>();
     /**
@@ -237,6 +242,14 @@ public final class LavaFlowFrameStats {
     public static void copyBarrierRecorded() {
         if (!ENABLED) return;
         copyBarriers++;
+    }
+
+    public static void transientUsage(long mappedBytes, long gpuBytes, int mappedBlocks, int gpuBlocks) {
+        if (!ENABLED) return;
+        tmemMappedBytes = mappedBytes;
+        tmemGpuBytes = gpuBytes;
+        tmemMappedBlocks = mappedBlocks;
+        tmemGpuBlocks = gpuBlocks;
     }
 
     public static void mergeTaken() {
@@ -751,10 +764,13 @@ public final class LavaFlowFrameStats {
                 vertexBindCallsPerFrame, vertexRebindRatio, indexBindsPerFrame, indexBindCallsPerFrame,
                 indexRebindRatio, pushesPerFrame, uniformChangesPerFrame));
         StringBuilder sync = new StringBuilder("[lavaflow:sync] ").append(String.format(
-                "barriers=%.1f (image=%.1f buf=%.1f mem=%.1f) copy=%.1f submits=%.1f up=%.1f upKB=%.0f merge=%.2f",
+                "barriers=%.1f (image=%.1f buf=%.1f mem=%.1f) copy=%.1f submits=%.1f up=%.1f upKB=%.0f merge=%.2f"
+                        + " tmem=%.1fMB(m%d)/%.1fMB(g%d)",
                 barriersPerFrame,
                 imagePerFrame, bufferPerFrame, memoryPerFrame,
-                copyBarriersPerFrame, submitsPerFrame, uploadsPerFrame, uploadKbPerFrame, mergePerFrame));
+                copyBarriersPerFrame, submitsPerFrame, uploadsPerFrame, uploadKbPerFrame, mergePerFrame,
+                tmemMappedBytes / 1048576.0, tmemMappedBlocks,
+                tmemGpuBytes / 1048576.0, tmemGpuBlocks));
         if (indirectNativePerFrame + indirectExpandedPerFrame + indirectSplitPerFrame
                 + indirectSkippedPerFrame > 0) {
             sync.append(String.format(" indirect=n%.1f/e%.1f/s%.1f/k%.1f", indirectNativePerFrame,
