@@ -108,17 +108,23 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     // 通道合并：只对白名单里的通道放行（Main 与 Item in hand 的附件集合完全一致）。
     // 真机数据：Item in hand 平均只有一笔绘制，却占整屏颜色+深度的读回写回，约 1.2 ms。
     private static final boolean PASS_MERGE = !Boolean.getBoolean("lavaflow.noPassMerge");
-    // 白名单。现在默认 "*"：全部通道都可参与合并，用来实测到底哪几对真的能合——每合上一对，
-    // 都在 stderr 打一行 [lavaflow:merge] A -> B（同一对只报一次）。拿到名单后把 "*" 换成那几对。
-    // -Dlavaflow.passMergeLabels=A,B 指定名单；-Dlavaflow.noPassMerge=true 整体关闭。
-    private static final String MERGE_LABELS = System.getProperty("lavaflow.passMergeLabels", "*").trim();
-    private static final boolean MERGE_ALL = "*".equals(MERGE_LABELS);
-    private static final java.util.Set<String> MERGEABLE = MERGE_ALL ? java.util.Set.of()
-            : new java.util.LinkedHashSet<>(java.util.Arrays.asList(MERGE_LABELS.split(",")));
+    // 白名单：把所有真实通道都放进来，实测哪几对能合——每合上一对，stderr 打一行
+    // [lavaflow:merge] A -> B（同一对只报一次）。通配 "*" 不能用：验证层测试里的通道标签是
+    // 自定义的，放开后会把测试通道也挂起，撞上 vkCmdPipelineBarrier 的子依赖约束（VUID 07889）。
+    private static final java.util.Set<String> MERGEABLE = java.util.Set.of(
+            "Main", "Item in hand", "3d crosshair", "GUI before blur", "GUI after blur",
+            "Update light", "Cubemap", "Cuboid", "Sky", "Clouds");
+    /** 名字里带颜色的通道标签是每帧变化的（含纹理路径），只能按前缀认。 */
+    private static final String[] MERGE_PREFIXES = {"Animate ", "Post pass "};
 
     private static boolean mergeable(String label) {
-        return MERGE_ALL || MERGEABLE.contains(label);
+        if (MERGEABLE.contains(label)) return true;
+        for (String prefix : MERGE_PREFIXES) {
+            if (label.startsWith(prefix)) return true;
+        }
+        return false;
     }
+
     private boolean pendingPassEnd;
     private boolean pendingPassDynamic;
     private long pendingRenderPass = -1;
