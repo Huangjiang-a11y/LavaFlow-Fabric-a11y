@@ -25,7 +25,13 @@ final class LavaFlowTransientMemory implements TransientMemory {
     private int gpuBlockIndex = -1;
     /** 帧号，recycle() 每次 +1；块闲置超过这个帧数就归还，只留一块打底。 */
     private long frame;
-    private static final long TRIM_IDLE_FRAMES = 120;
+    /** 上一帧实际用到的块数（含被打帧号的最大下标 + 1），用来判断哪些块是多余的。 */
+    private int mappedUsed;
+    private int gpuUsed;
+    /** 一帧都没用到的块，闲置这么多帧就还。 */
+    private static final long TRIM_SPARE_FRAMES = 5;
+    /** 留着当备用的块，闲置这么久也还。 */
+    private static final long TRIM_IDLE_FRAMES = 30;
 
     private static final class MappedBlock {
         final LavaFlowGpuBuffer buffer;
@@ -170,6 +176,7 @@ final class LavaFlowTransientMemory implements TransientMemory {
         }
         block.lastUsedFrame = frame;
         block.offset = offset + size;
+        if (nextIndex + 1 > mappedUsed) mappedUsed = nextIndex + 1;
         ByteBuffer data = MemoryUtil.memByteBuffer(
                 MemoryUtil.memAddress(block.mapping.data()) + offset, (int)size);
         return new GpuBufferSlice.MappedView(block.buffer.slice(offset, size), data, NOOP);
@@ -197,6 +204,7 @@ final class LavaFlowTransientMemory implements TransientMemory {
         }
         block.lastUsedFrame = frame;
         block.offset = offset + size;
+        if (nextIndex + 1 > gpuUsed) gpuUsed = nextIndex + 1;
         return block.buffer.slice(offset, size);
     }
 
@@ -244,20 +252,31 @@ final class LavaFlowTransientMemory implements TransientMemory {
         // 之后就永久占着。真机数据：16MB(m1) 一次跳到 56MB(m3) 再不回落。
         // 这里把闲置超过 TRIM_IDLE_FRAMES 的尾块归还，只留第一块打底——回收发生在
         // prepareSlot 等过栅栏之后，块里的数据已经没人读了。
-        trim(mappedBlocks, true);
-        trim(gpuBlocks, false);
+        trim(mappedBlocks, true, mappedUsed);
+        trim(gpuBlocks, false, gpuUsed);
+        mappedUsed = 0;
+        gpuUsed = 0;
         for (MappedBlock block : mappedBlocks) block.offset = 0;
         for (GpuBlock block : gpuBlocks) block.offset = 0;
         mappedBlockIndex = mappedBlocks.isEmpty() ? -1 : 0;
         gpuBlockIndex = gpuBlocks.isEmpty() ? -1 : 0;
     }
 
-    /** 从尾部往前归还闲置块，永远保留第 0 块（每帧都要用，反复重建不划算）。 */
-    private void trim(List<?> blocks, boolean mapped) {
+    /**
+     * 从尾部往前归还闲置块，永远保留第 0 块（每帧都要用，反复重建不划算）。
+     *
+     * <p>两档判据：上一帧根本没轮到的块（下标 ≥ used）闲置 {@code TRIM_SPARE_FRAMES} 帧就还，
+     * 只留一块备用吸收抖动——否则一次图集上传的突刺会白占两秒。上过场但近期没再用的块
+     * 按 {@code TRIM_IDLE_FRAMES} 兜底，避免反复进出世界时每帧分配/释放 16 MiB。
+     */
+    private void trim(List<?> blocks, boolean mapped, int used) {
         for (int i = blocks.size() - 1; i >= 1; i--) {
             long lastUsed = mapped ? ((MappedBlock) blocks.get(i)).lastUsedFrame
                     : ((GpuBlock) blocks.get(i)).lastUsedFrame;
-            if (frame - lastUsed <= TRIM_IDLE_FRAMES) continue;
+            long idle = frame - lastUsed;
+            boolean unusedLastFrame = i >= used;
+            long limit = unusedLastFrame ? TRIM_SPARE_FRAMES : TRIM_IDLE_FRAMES;
+            if (idle <= limit) continue;
             if (mapped) {
                 MappedBlock block = (MappedBlock) blocks.remove(i);
                 block.mapping.close();
