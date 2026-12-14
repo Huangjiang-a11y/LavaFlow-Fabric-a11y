@@ -125,6 +125,12 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private long pendingFramebuffer = -1;
     private int pendingX, pendingY, pendingW, pendingH;
     private String pendingLabel = "";
+    /**
+     * 挂起通道的计时槽。vkCmdWriteTimestamp 只许录在渲染通道之外，所以通道被推迟结束时不能照常
+     * 写时间戳——留到 endPassNow 真正结束之后再写。合并成功时保留最早那一个，两段合起来的时长
+     * 算在第一份上。
+     */
+    private int pendingPassTimed = -1;
     // 每帧几十个渲染通道，对象本身很小，复用的收益就只是几十次小分配，但代价只有 reset 要清干净；
     // 至于池子里的对象数量，一帧的通道是串行的，一个就够，多的只会是历史遗留。
     private final ArrayDeque<LavaFlowRenderPass> passPool = new ArrayDeque<>();
@@ -663,6 +669,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     }
 
     /** 真正结束挂起的那份通道；布局转换、提交之前都必须先调。 */
+    void deferTimedPass(int pass) {
+        if (pendingPassTimed < 0) pendingPassTimed = pass;
+    }
+
     void endPassNow() {
         if (!pendingPassEnd) return;
         boolean wasDynamic = pendingPassDynamic;
