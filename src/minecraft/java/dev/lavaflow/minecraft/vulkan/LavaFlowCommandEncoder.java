@@ -108,9 +108,11 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     // 通道合并：只对白名单里的通道放行（Main 与 Item in hand 的附件集合完全一致）。
     // 真机数据：Item in hand 平均只有一笔绘制，却占整屏颜色+深度的读回写回，约 1.2 ms。
     private static final boolean PASS_MERGE = !Boolean.getBoolean("lavaflow.noPassMerge");
-    // 合并机制保留，但白名单为空：实测 Main->手持物品 会闪水面，手持物品->HUD 之间必有布局转换
-    // （屏障不能在开着的通道里发），两对都不可合。要再试就改这里。
-    private static final java.util.Set<String> MERGEABLE = java.util.Set.of();
+    // 白名单：手持物品与 3d crosshair。这两个通道去掉深度附件后都是纯颜色、同区域（0053b8b），
+    // 上一版曾因 "手持物品->HUD 之间必有布局转换" 清空（6602c20）。现在恢复这一对，并由
+    // LavaFlowFrameStats.mergeTaken() 在 sync 行报 merge=：真的合上了才不为 0，不合就是 0，
+    // 不再靠推测。要关掉白名单就把这里改回 Set.of()。
+    private static final java.util.Set<String> MERGEABLE = java.util.Set.of("Item in hand", "3d crosshair");
     private boolean pendingPassEnd;
     private boolean pendingPassDynamic;
     private long pendingRenderPass = -1;
@@ -640,7 +642,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 && (MERGEABLE.contains(label) || MERGEABLE.contains(pendingLabel))
                 && !label.equals(pendingLabel);
         pendingPassEnd = false;
-        if (same) return true;
+        if (same) { LavaFlowFrameStats.mergeTaken(); return true; }
         endPassNow();
         return false;
     }

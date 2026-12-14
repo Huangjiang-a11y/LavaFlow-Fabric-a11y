@@ -89,6 +89,9 @@ public final class LavaFlowFrameStats {
     private static long resumes;
     private static long passesBegun;
     private static long resumesAtReport;
+    /** 真正续画成功的次数（不结束、不重开）。白名单里那一对合上了，这个数才不为 0。 */
+    private static long mergeHits;
+    private static long mergeHitsAtReport;
     private static long passesBegunAtReport;
     /** 按 (旧布局,新布局) 拆图片转换：通道本身不带这项信息时，只看总数分不清是哪条转换在涨。 */
     private static final java.util.Map<String, Long> transitionPairs = new java.util.HashMap<>();
@@ -273,6 +276,11 @@ public final class LavaFlowFrameStats {
     }
 
     /** 打开一份通道；{@code resume} 表示接着上一份通道已画的内容继续（loadOp=LOAD）。 */
+    public static void mergeTaken() {
+        if (!ENABLED) return;
+        mergeHits++;
+    }
+
     public static void passBegun(boolean resume) {
         if (!ENABLED) return;
         passesBegun++;
@@ -720,6 +728,7 @@ public final class LavaFlowFrameStats {
         bufferBarriersAtReport = bufferBarriers;
         memoryBarriersAtReport = memoryBarriers;
         resumesAtReport = resumes;
+        mergeHitsAtReport = mergeHits;
         passesBegunAtReport = passesBegun;
         uploadCallsAtReport = uploadCalls;
         uploadBytesAtReport = uploadBytes;
@@ -779,6 +788,7 @@ public final class LavaFlowFrameStats {
         double setsPerFrame = framesSince == 0 ? 0 : setsSince / (double) framesSince;
         double hitRate = setsSince + hitsSince == 0 ? 0 : hitsSince / (double) (setsSince + hitsSince);
         double invalidationsPerFrame = framesSince == 0 ? 0 : invalidationsSince / (double) framesSince;
+        double mergePerFrame = framesSince == 0 ? 0 : (mergeHits - mergeHitsAtReport) / (double) framesSince;
         double barriersPerFrame = framesSince == 0 ? 0 : (barriers - barriersAtReport) / (double) framesSince;
         double copyBarriersPerFrame = framesSince == 0 ? 0 : (copyBarriers - copyBarriersAtReport) / (double) framesSince;
         double uploadsPerFrame = framesSince == 0 ? 0 : (uploadCalls - uploadCallsAtReport) / (double) framesSince;
@@ -877,10 +887,10 @@ public final class LavaFlowFrameStats {
                 indexRebindRatio, pushesPerFrame, uniformChangesPerFrame));
         StringBuilder sync = new StringBuilder("[lavaflow:sync] ").append(String.format(
                 "barriers=%.1f (image=%.1f buf=%.1f mem=%.1f) copy=%.1f submits=%.1f up=%.1f upKB=%.0f"
-                        + " resume=%.1f/%.1f", barriersPerFrame,
+                        + " resume=%.1f/%.1f merge=%.2f", barriersPerFrame,
                 imagePerFrame, bufferPerFrame, memoryPerFrame,
                 copyBarriersPerFrame, submitsPerFrame, uploadsPerFrame, uploadKbPerFrame,
-                resumePerFrame, passesPerFrameDiag));
+                resumePerFrame, passesPerFrameDiag, mergePerFrame));
         if (indirectNativePerFrame + indirectExpandedPerFrame + indirectSplitPerFrame
                 + indirectSkippedPerFrame > 0) {
             sync.append(String.format(" indirect=n%.1f/e%.1f/s%.1f/k%.1f", indirectNativePerFrame,
