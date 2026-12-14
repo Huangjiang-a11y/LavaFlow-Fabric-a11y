@@ -1233,6 +1233,11 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     /** Flush pending image transitions and memory barriers outside render passes. */
     void flushPendingBarriersOut(MemoryStack stack) {
         if (pendingTransitionsOut.isEmpty() && pendingBufferWriteBarriersOut == 0) return;
+        // 真要往命令流里写屏障了：挂起的通道必须先真正结束。vkCmdPipelineBarrier 录在渲染通道里
+        // 只有在子通道自依赖是超集时才合法，全局 TOP_OF_PIPE -> ALL_COMMANDS 不是——验证层原话
+        // VUID-vkCmdPipelineBarrier-None-07889。合并的下一份通道在这里放弃合并（有屏障就合不了），
+        // 空队列上面已返回，所以正常合并路径不受影响。
+        endPassNow();
 
         // Group transitions by (srcStage, dstStage)
         java.util.List<java.util.List<PendingTransition>> transGroups = new java.util.ArrayList<>();
