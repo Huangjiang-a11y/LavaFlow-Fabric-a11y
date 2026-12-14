@@ -104,6 +104,8 @@ public final class LavaFlowFrameStats {
     // 数不到"多在哪"。键是 "纹理标签 from->to"，报告里给增量最大的几条。
     private static final Map<String, Long> layoutTransitions = new ConcurrentHashMap<>();
     private static final Map<String, Long> layoutTransitionsAtReport = new ConcurrentHashMap<>();
+    /** 布局转换表的上界，超过就整表重来（只为防止长局里无限增长）。 */
+    private static final int LAYOUT_TRANSITION_LIMIT = 512;
     private static long barriersAtReport;
     private static long copyBarriers;
     private static long copyBarriersAtReport;
@@ -737,6 +739,12 @@ public final class LavaFlowFrameStats {
         barriersAtReport = barriers;
         layoutTransitionsAtReport.clear();
         layoutTransitionsAtReport.putAll(layoutTransitions);
+        // 键是 "纹理标签 旧->新"，长局里纹理标签会不断出现新值，这两张表没有上界；
+        // 超过上限就整表丢弃重来——它只是诊断用的增量统计，丢一轮不影响任何渲染行为。
+        if (layoutTransitions.size() > LAYOUT_TRANSITION_LIMIT) {
+            layoutTransitions.clear();
+            layoutTransitionsAtReport.clear();
+        }
         copyBarriersAtReport = copyBarriers;
         imageBarriersAtReport = imageBarriers;
         bufferBarriersAtReport = bufferBarriers;

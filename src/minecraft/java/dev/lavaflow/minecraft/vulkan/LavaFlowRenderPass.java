@@ -256,6 +256,8 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     // place rather than allocated per call. Callers that may re-enter the fill (pushDescriptors ->
     // splitForSampledTransitions) hand the filled list down instead of calling back in.
     private final List<LavaFlowGpuTexture> sampledScratch = new ArrayList<>();
+    /** 附件纹理集合：每个通道开始时清空复用，避免每通道再分配一个 HashSet（约 7 次/帧）。 */
+    private final java.util.Set<LavaFlowGpuTexture> colorAttachmentScratch = new java.util.HashSet<>();
     /** 采样纹理集合的代：只在"绑定变化"时自增，见 {@link #sampledTextures()}。 */
     private int sampledEpoch;
     private int sampledScannedEpoch = -1;
@@ -500,7 +502,8 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             else encoder.flushPendingDepthClear(depthView.texture());
         }
         // Collect color attachment textures to avoid double-transition
-        java.util.Set<LavaFlowGpuTexture> colorAttachmentTextures = new java.util.HashSet<>();
+        java.util.Set<LavaFlowGpuTexture> colorAttachmentTextures = colorAttachmentScratch;
+        colorAttachmentTextures.clear();
         for (LavaFlowGpuTextureView view : colorViews) {
             if (view != null) colorAttachmentTextures.add(view.texture());
         }
