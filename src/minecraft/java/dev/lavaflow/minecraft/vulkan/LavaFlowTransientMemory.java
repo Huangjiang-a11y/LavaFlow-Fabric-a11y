@@ -179,7 +179,7 @@ final class LavaFlowTransientMemory implements TransientMemory {
         }
         block.lastUsedFrame = frame;
         block.offset = offset + size;
-        if (nextIndex + 1 > mappedUsed) mappedUsed = nextIndex + 1;
+        if (mappedBlockIndex + 1 > mappedUsed) mappedUsed = mappedBlockIndex + 1;
         ByteBuffer data = MemoryUtil.memByteBuffer(
                 MemoryUtil.memAddress(block.mapping.data()) + offset, (int)size);
         return new GpuBufferSlice.MappedView(block.buffer.slice(offset, size), data, NOOP);
@@ -207,7 +207,7 @@ final class LavaFlowTransientMemory implements TransientMemory {
         }
         block.lastUsedFrame = frame;
         block.offset = offset + size;
-        if (nextIndex + 1 > gpuUsed) gpuUsed = nextIndex + 1;
+        if (gpuBlockIndex + 1 > gpuUsed) gpuUsed = gpuBlockIndex + 1;
         return block.buffer.slice(offset, size);
     }
 
