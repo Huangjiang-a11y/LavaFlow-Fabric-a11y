@@ -28,10 +28,13 @@ final class LavaFlowTransientMemory implements TransientMemory {
     /** 上一帧实际用到的块数（含被打帧号的最大下标 + 1），用来判断哪些块是多余的。 */
     private int mappedUsed;
     private int gpuUsed;
-    /** 一帧都没用到的块，闲置这么多帧就还。 */
-    private static final long TRIM_SPARE_FRAMES = 5;
+     * 两档都取在秒级：一档没轮到的块留 1 分钟（约 60 帧），另一档用过的块留 2 分钟。
+     * 太短会因为一次短暂突刺反复分配 16 MiB 块（每块有 VkBuffer 分配 + 映射的固定成本），
+     * 太长则回到开局那个 48 MiB 长期不降的问题——实测高水位本身不大，稳态只有 1 块。
+     */
+    private static final long TRIM_SPARE_FRAMES = 60;
     /** 留着当备用的块，闲置这么久也还。 */
-    private static final long TRIM_IDLE_FRAMES = 30;
+    private static final long TRIM_IDLE_FRAMES = 120;
 
     private static final class MappedBlock {
         final LavaFlowGpuBuffer buffer;
