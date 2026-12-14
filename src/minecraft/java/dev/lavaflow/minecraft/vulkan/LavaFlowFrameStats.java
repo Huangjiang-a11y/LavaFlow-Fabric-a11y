@@ -67,6 +67,11 @@ public final class LavaFlowFrameStats {
     private static long bufferBarriersAtReport;
     private static long memoryBarriersAtReport;
     private static long resumesAtReport;
+    /** 瞬态内存高水位快照（mapped / device-local 的字节数与块数）。 */
+    private static long tmemMappedBytes;
+    private static long tmemGpuBytes;
+    private static int tmemMappedBlocks;
+    private static int tmemGpuBlocks;
     private static long passesBegunAtReport;
     private static long resumes;
     private static long passesBegun;
@@ -190,6 +195,14 @@ public final class LavaFlowFrameStats {
     }
 
     /** 打开一份通道；{@code resume} 表示它接着上一份通道已经画过的内容（loadOp=LOAD）。 */
+    public static void transientUsage(long mappedBytes, long gpuBytes, int mappedBlocks, int gpuBlocks) {
+        if (!ENABLED) return;
+        tmemMappedBytes = mappedBytes;
+        tmemGpuBytes = gpuBytes;
+        tmemMappedBlocks = mappedBlocks;
+        tmemGpuBlocks = gpuBlocks;
+    }
+
     public static void passBegun(boolean resume) {
         if (!ENABLED) return;
         passesBegun++;
@@ -731,11 +744,13 @@ public final class LavaFlowFrameStats {
                 vertexBindCallsPerFrame, vertexRebindRatio, pushesPerFrame, uniformChangesPerFrame));
         StringBuilder sync = new StringBuilder("[lavaflow:sync] ").append(String.format(
                 "barriers=%.1f (image=%.1f buf=%.1f mem=%.1f) copy=%.1f submits=%.1f up=%.1f upKB=%.0f"
-                        + " resume=%.1f/%.1f",
+                        + " resume=%.1f/%.1f tmem=%.1fMB(m%d)/%.1fMB(g%d)",
                 barriersPerFrame,
                 imagePerFrame, bufferPerFrame, memoryPerFrame,
                 copyBarriersPerFrame, submitsPerFrame, uploadsPerFrame, uploadKbPerFrame,
-                resumePerFrame, passesPerFrameDiag));
+                resumePerFrame, passesPerFrameDiag,
+                tmemMappedBytes / 1048576.0, tmemMappedBlocks,
+                tmemGpuBytes / 1048576.0, tmemGpuBlocks));
         if (indirectNativePerFrame + indirectExpandedPerFrame + indirectSplitPerFrame
                 + indirectSkippedPerFrame > 0) {
             sync.append(String.format(" indirect=n%.1f/e%.1f/s%.1f/k%.1f", indirectNativePerFrame,

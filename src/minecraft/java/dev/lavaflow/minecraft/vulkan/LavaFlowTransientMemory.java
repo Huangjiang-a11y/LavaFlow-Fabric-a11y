@@ -23,11 +23,25 @@ final class LavaFlowTransientMemory implements TransientMemory {
     private final List<GpuBlock> gpuBlocks = new ArrayList<>();
     private int mappedBlockIndex = -1;
     private int gpuBlockIndex = -1;
+    /** 帧号，recycle() 每次 +1。 */
+    private long frame;
+    private int mappedUsed;
+    private int gpuUsed;
+    private long mappedBytesTotal;
+    private long gpuBytesTotal;
+    /**
+     * 回收是巡检式的：每 TRIM_CHECK_FRAMES 帧扫一次块表（约 10 秒）。扫描本身只有一两项，
+     * 贵的是回收后又要重新分配 16 MiB 块；所以阈值按秒给：没轮到的块 10 秒，用过的 20 秒。
+     */
+    private static final long TRIM_CHECK_FRAMES = 600;
+    private static final long TRIM_SPARE_FRAMES = 600;
+    private static final long TRIM_IDLE_FRAMES = 1200;
 
     private static final class MappedBlock {
         final LavaFlowGpuBuffer buffer;
         final GpuBufferSlice.MappedView mapping;
         long offset;
+        long lastUsedFrame = -1;
 
         MappedBlock(LavaFlowGpuBuffer buffer, GpuBufferSlice.MappedView mapping) {
             this.buffer = buffer;
@@ -38,6 +52,7 @@ final class LavaFlowTransientMemory implements TransientMemory {
     private static final class GpuBlock {
         final LavaFlowGpuBuffer buffer;
         long offset;
+        long lastUsedFrame = -1;
 
         GpuBlock(LavaFlowGpuBuffer buffer) {
             this.buffer = buffer;
@@ -147,8 +162,12 @@ final class LavaFlowTransientMemory implements TransientMemory {
         MappedBlock block = mappedBlockIndex < 0 ? null : mappedBlocks.get(mappedBlockIndex);
         long offset = block == null ? 0 : alignUp(block.offset, requiredAlignment);
         if (block == null || offset + size > block.buffer.size()) {
-            int nextIndex = mappedBlockIndex + 1;
-            if (nextIndex < mappedBlocks.size() && mappedBlocks.get(nextIndex).buffer.size() >= size) {
+            // 向后找第一块装得下的：只看下一块会在块大小不一时跳过装得下的大块，白建新块。
+            int nextIndex = -1;
+            for (int i = mappedBlockIndex + 1; i < mappedBlocks.size(); i++) {
+                if (mappedBlocks.get(i).buffer.size() >= size) { nextIndex = i; break; }
+            }
+            if (nextIndex >= 0) {
                 block = mappedBlocks.get(nextIndex);
             } else {
                 long capacity = Math.max(BLOCK_SIZE, alignUp(size, requiredAlignment));
@@ -157,12 +176,15 @@ final class LavaFlowTransientMemory implements TransientMemory {
                         ALL_GPU_USAGES | GpuBuffer.USAGE_MAP_WRITE, capacity);
                 block = new MappedBlock(buffer, buffer.map(false, true));
                 mappedBlocks.add(block);
+                mappedBytesTotal += buffer.size();
                 nextIndex = mappedBlocks.size() - 1;
             }
             mappedBlockIndex = nextIndex;
             offset = 0;
         }
+        block.lastUsedFrame = frame;
         block.offset = offset + size;
+        if (mappedBlockIndex + 1 > mappedUsed) mappedUsed = mappedBlockIndex + 1;
         ByteBuffer data = MemoryUtil.memByteBuffer(
                 MemoryUtil.memAddress(block.mapping.data()) + offset, (int)size);
         return new GpuBufferSlice.MappedView(block.buffer.slice(offset, size), data, NOOP);
@@ -174,8 +196,11 @@ final class LavaFlowTransientMemory implements TransientMemory {
         GpuBlock block = gpuBlockIndex < 0 ? null : gpuBlocks.get(gpuBlockIndex);
         long offset = block == null ? 0 : alignUp(block.offset, requiredAlignment);
         if (block == null || offset + size > block.buffer.size()) {
-            int nextIndex = gpuBlockIndex + 1;
-            if (nextIndex < gpuBlocks.size() && gpuBlocks.get(nextIndex).buffer.size() >= size) {
+            int nextIndex = -1;
+            for (int i = gpuBlockIndex + 1; i < gpuBlocks.size(); i++) {
+                if (gpuBlocks.get(i).buffer.size() >= size) { nextIndex = i; break; }
+            }
+            if (nextIndex >= 0) {
                 block = gpuBlocks.get(nextIndex);
             } else {
                 long capacity = Math.max(BLOCK_SIZE, alignUp(size, requiredAlignment));
@@ -183,12 +208,15 @@ final class LavaFlowTransientMemory implements TransientMemory {
                         () -> "LavaFlow transient GPU block", ALL_GPU_USAGES, capacity);
                 block = new GpuBlock(buffer);
                 gpuBlocks.add(block);
+                gpuBytesTotal += buffer.size();
                 nextIndex = gpuBlocks.size() - 1;
             }
             gpuBlockIndex = nextIndex;
             offset = 0;
         }
+        block.lastUsedFrame = frame;
         block.offset = offset + size;
+        if (gpuBlockIndex + 1 > gpuUsed) gpuUsed = gpuBlockIndex + 1;
         return block.buffer.slice(offset, size);
     }
 
@@ -212,11 +240,50 @@ final class LavaFlowTransientMemory implements TransientMemory {
         return new Retired(slabs);
     }
 
+    long mappedBytes() { return mappedBytesTotal; }
+
+    long gpuBytes() { return gpuBytesTotal; }
+
+    int mappedBlockCount() { return mappedBlocks.size(); }
+
+    int gpuBlockCount() { return gpuBlocks.size(); }
+
     void recycle() {
+        frame++;
+        // 高水位只增不减是真问题：一次图集上传之类的突发能把某个槽抬到 3 块（48 MiB）后永久占着。
+        // 按巡检节流归还闲置尾块，判据见 trim()。
+        if (frame % TRIM_CHECK_FRAMES == 0) {
+            trim(mappedBlocks, true, mappedUsed);
+            trim(gpuBlocks, false, gpuUsed);
+        }
+        mappedUsed = 0;
+        gpuUsed = 0;
         for (MappedBlock block : mappedBlocks) block.offset = 0;
         for (GpuBlock block : gpuBlocks) block.offset = 0;
         mappedBlockIndex = mappedBlocks.isEmpty() ? -1 : 0;
         gpuBlockIndex = gpuBlocks.isEmpty() ? -1 : 0;
+    }
+
+    /** 从尾部往前归还闲置块，永远保留第 0 块；判据见文件头的常量注释。 */
+    private void trim(List<?> blocks, boolean mapped, int used) {
+        for (int i = blocks.size() - 1; i >= 1; i--) {
+            long lastUsed = mapped ? ((MappedBlock) blocks.get(i)).lastUsedFrame
+                    : ((GpuBlock) blocks.get(i)).lastUsedFrame;
+            long idle = frame - lastUsed;
+            boolean unusedLastFrame = i >= used;
+            long limit = unusedLastFrame ? TRIM_SPARE_FRAMES : TRIM_IDLE_FRAMES;
+            if (idle <= limit) continue;
+            if (mapped) {
+                MappedBlock block = (MappedBlock) blocks.remove(i);
+                mappedBytesTotal -= block.buffer.size();
+                block.mapping.close();
+                block.buffer.close();
+            } else {
+                GpuBlock block = (GpuBlock) blocks.remove(i);
+                gpuBytesTotal -= block.buffer.size();
+                block.buffer.close();
+            }
+        }
     }
 
     void destroy() {
@@ -227,6 +294,8 @@ final class LavaFlowTransientMemory implements TransientMemory {
         for (GpuBlock block : gpuBlocks) block.buffer.close();
         mappedBlocks.clear();
         gpuBlocks.clear();
+        mappedBytesTotal = 0;
+        gpuBytesTotal = 0;
         mappedBlockIndex = gpuBlockIndex = -1;
     }
 
