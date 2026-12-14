@@ -107,6 +107,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private long pendingFramebuffer;
     private int pendingX, pendingY, pendingW, pendingH;
     private String pendingLabel;
+    /** 挂起通道的计时槽：vkCmdWriteTimestamp 只许在通道外，推迟结束时不能照常写，留到 endPassNow。 */
+    private int pendingPassTimed = -1;
     private LavaFlowRenderPass activeRenderPass;
     private long recordingSerial = 1;
     private long completedSerial;
@@ -607,6 +609,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         return false;
     }
 
+    void deferTimedPass(int pass) {
+        if (pendingPassTimed < 0) pendingPassTimed = pass;
+    }
+
     /** 真正结束挂起的那份通道；提交之前必须先调。 */
     void endPassNow() {
         if (!pendingPassEnd) return;
@@ -615,6 +621,12 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             org.lwjgl.vulkan.KHRDynamicRendering.vkCmdEndRenderingKHR(commandBuffer);
         } else {
             vkCmdEndRenderPass(commandBuffer);
+        }
+        // 通道真正结束了，现在才允许写时间戳。
+        if (pendingPassTimed >= 0) {
+            int pass = pendingPassTimed;
+            pendingPassTimed = -1;
+            endTimedPass(pass);
         }
     }
 
