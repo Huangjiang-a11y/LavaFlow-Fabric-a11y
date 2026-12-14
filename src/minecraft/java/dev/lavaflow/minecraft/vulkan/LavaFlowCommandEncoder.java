@@ -36,8 +36,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     /** 同附件、同区域、只读不写的连续通道可以合并；26.2 的天空就是四小段连着画。 */
     private static final boolean PASS_MERGE = !Boolean.getBoolean("lavaflow.noPassMerge");
 
-    private static java.util.Set<String> parseMergeableLabels() {
-        String v = System.getProperty("lavaflow.passMergeLabels", "");
+    private static java.util.Set<String> parseMergeableLabels(String fallback) {
+        String v = System.getProperty("lavaflow.passMergeLabels", fallback);
         if (v == null || v.isBlank()) return java.util.Set.of();
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         for (String part : v.split(",")) {
@@ -46,8 +46,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         }
         return java.util.Set.copyOf(out);
     }
-    // 默认空（26.2 历史白名单 Sky_disc/Sky_sun/Sky_moon 已删）：机制保留，合并需显式配置。
-    private static final java.util.Set<String> MERGEABLE = parseMergeableLabels();
+    // 26.2 天空合并是真有用的：Sky_disc/Sky_sun/Sky_moon 同附件连续绘制，实测省 load+store。
+    // 默认就开这三个；-Dlavaflow.passMergeLabels= 可覆盖，-Dlavaflow.noPassMerge=true 全关。
+    private static final java.util.Set<String> MERGEABLE =
+            parseMergeableLabels("Sky_disc,Sky_sun,Sky_moon");
 
     private boolean renderPassOpen;
     /** 有缓冲被拷贝写过、但还没发屏障。 */
