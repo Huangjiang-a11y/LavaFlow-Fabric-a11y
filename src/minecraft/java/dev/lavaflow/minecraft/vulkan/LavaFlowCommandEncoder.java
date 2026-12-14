@@ -108,11 +108,17 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     // 通道合并：只对白名单里的通道放行（Main 与 Item in hand 的附件集合完全一致）。
     // 真机数据：Item in hand 平均只有一笔绘制，却占整屏颜色+深度的读回写回，约 1.2 ms。
     private static final boolean PASS_MERGE = !Boolean.getBoolean("lavaflow.noPassMerge");
-    // 白名单：手持物品与 3d crosshair。这两个通道去掉深度附件后都是纯颜色、同区域（0053b8b），
-    // 上一版曾因 "手持物品->HUD 之间必有布局转换" 清空（6602c20）。现在恢复这一对，并由
-    // LavaFlowFrameStats.mergeTaken() 在 sync 行报 merge=：真的合上了才不为 0，不合就是 0，
-    // 不再靠推测。要关掉白名单就把这里改回 Set.of()。
-    private static final java.util.Set<String> MERGEABLE = java.util.Set.of("Item in hand", "3d crosshair");
+    // 白名单。现在默认 "*"：全部通道都可参与合并，用来实测到底哪几对真的能合——每合上一对，
+    // 都在 stderr 打一行 [lavaflow:merge] A -> B（同一对只报一次）。拿到名单后把 "*" 换成那几对。
+    // -Dlavaflow.passMergeLabels=A,B 指定名单；-Dlavaflow.noPassMerge=true 整体关闭。
+    private static final String MERGE_LABELS = System.getProperty("lavaflow.passMergeLabels", "*").trim();
+    private static final boolean MERGE_ALL = "*".equals(MERGE_LABELS);
+    private static final java.util.Set<String> MERGEABLE = MERGE_ALL ? java.util.Set.of()
+            : new java.util.LinkedHashSet<>(java.util.Arrays.asList(MERGE_LABELS.split(",")));
+
+    private static boolean mergeable(String label) {
+        return MERGE_ALL || MERGEABLE.contains(label);
+    }
     private boolean pendingPassEnd;
     private boolean pendingPassDynamic;
     private long pendingRenderPass = -1;
@@ -122,6 +128,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     // 每帧几十个渲染通道，对象本身很小，复用的收益就只是几十次小分配，但代价只有 reset 要清干净；
     // 至于池子里的对象数量，一帧的通道是串行的，一个就够，多的只会是历史遗留。
     private final ArrayDeque<LavaFlowRenderPass> passPool = new ArrayDeque<>();
+    /** 已经报过的合并对：每一对只打一行，避免每帧刷屏。 */
+    private final java.util.Set<String> mergePairsLogged = new java.util.HashSet<>();
     // 推迟到通道内执行的深度清屏。清屏时还不知道后面哪个通道会用到这张深度图，而
     // vkCmdClearAttachments 必须在通道内做；这样一来，一次清屏从"转 TRANSFER_DST、清、转回"
     // 三个整图屏障（真机实测每帧两次）变成零个。没人用的清屏在 submit() 前按旧写法补上。
@@ -623,7 +631,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     /** 通道结束时问一句：能不能先不结束、留给下一份同附件通道接着画。 */
     boolean closePassForMerge(boolean dynamic, long renderPass, long framebuffer,
                               int x, int y, int width, int height, boolean allStored, String label) {
-        if (!PASS_MERGE || dynamic || !allStored || !MERGEABLE.contains(label)) {
+        if (!PASS_MERGE || dynamic || !allStored || !mergeable(label)) {
             endPassNow(); return false;
         }
         pendingPassEnd = true; pendingPassDynamic = dynamic; pendingRenderPass = renderPass;
@@ -639,10 +647,17 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         boolean same = dynamic == pendingPassDynamic && renderPass == pendingRenderPass
                 && framebuffer == pendingFramebuffer && x == pendingX && y == pendingY
                 && width == pendingW && height == pendingH
-                && (MERGEABLE.contains(label) || MERGEABLE.contains(pendingLabel))
+                && (mergeable(label) || mergeable(pendingLabel))
                 && !label.equals(pendingLabel);
         pendingPassEnd = false;
-        if (same) { LavaFlowFrameStats.mergeTaken(); return true; }
+        if (same) {
+            LavaFlowFrameStats.mergeTaken();
+            String pair = pendingLabel + " -> " + label;
+            if (mergePairsLogged.add(pair)) {
+                System.err.println("[lavaflow:merge] " + pair + " 合上（同一份通道内续画）");
+            }
+            return true;
+        }
         endPassNow();
         return false;
     }
