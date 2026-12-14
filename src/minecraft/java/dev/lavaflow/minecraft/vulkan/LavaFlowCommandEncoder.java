@@ -601,8 +601,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 && width == pendingW && height == pendingH
                 && MERGEABLE.contains(label)
                 && !label.equals(pendingLabel);
-        pendingPassEnd = false;
-        if (same) return true;
+        if (same) { pendingPassEnd = false; return true; }
+        // 不能先清 pendingPassEnd 再调 endPassNow：它开头就检查该标志（26.4 ac388e0 同源 bug）。
         endPassNow();
         return false;
     }
@@ -648,6 +648,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     /** 把通道外攒下的转换一次发完：同 (源阶段, 目的阶段) 的合成一条 vkCmdPipelineBarrier。 */
     void flushPendingBarriersOut() {
         if (pendingTransitionsOut.isEmpty()) return;
+        // 真要发通道外屏障了：挂起通道先结束（vkCmdPipelineBarrier 在通道内只对子依赖超集合法，
+        // VUID-vkCmdPipelineBarrier-None-07889）。空队列上面已返回，正常合并不受影响。
+        endPassNow();
         java.util.LinkedHashMap<Long, java.util.List<PendingTransition>> groups = new java.util.LinkedHashMap<>();
         for (PendingTransition pending : pendingTransitionsOut) {
             // 通道外这条队列尤其容易踩到：入队之后到 flush 之前，纹理可能已经被关掉了
