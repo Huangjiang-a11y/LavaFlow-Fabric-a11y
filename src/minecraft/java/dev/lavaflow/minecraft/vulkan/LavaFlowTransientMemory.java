@@ -212,6 +212,24 @@ final class LavaFlowTransientMemory implements TransientMemory {
         return new Retired(slabs);
     }
 
+    /** 已分配的 mapped 块总字节数（只增不减的高水位，16 MiB 一块）。 */
+    long mappedBytes() {
+        long total = 0;
+        for (MappedBlock block : mappedBlocks) total += block.buffer.size();
+        return total;
+    }
+
+    /** 已分配的 device-local 块总字节数。 */
+    long gpuBytes() {
+        long total = 0;
+        for (GpuBlock block : gpuBlocks) total += block.buffer.size();
+        return total;
+    }
+
+    int mappedBlockCount() { return mappedBlocks.size(); }
+
+    int gpuBlockCount() { return gpuBlocks.size(); }
+
     void recycle() {
         for (MappedBlock block : mappedBlocks) block.offset = 0;
         for (GpuBlock block : gpuBlocks) block.offset = 0;
