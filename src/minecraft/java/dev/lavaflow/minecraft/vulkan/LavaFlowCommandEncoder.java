@@ -118,16 +118,15 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     //
     // 要再试：-Dlavaflow.passMergeLabels=Item in hand,3d crosshair；整体关：-Dlavaflow.noPassMerge=true。
     // 真的合上了，sync 行 merge= 非零且 stderr 打 [lavaflow:merge]。
-    // 默认只放手持物品 + 准心这一对（0053b8b 的配置；去掉深度附件后同为纯颜色、同区域）。
-    // 6602c20 曾以“手持物品->HUD 之间必有布局转换”清空，但那次没有计数证据，现用 mergeTaken()
-    // 计数复验：sync 行 merge= 非零才算真合上。物品栏在 26.4 里走 GUI before blur 通道，
-    // 它跟在准心之后，靠“挂起方在白名单里（4f00e7f）”这条判定参与。
-    // 全量放开的实测见 parseMergeableLabels 旁注释：会 DEVICE_LOST，默认绝不放开。
-    private static final java.util.Set<String> MERGEABLE =
-            parseMergeableLabels("Item in hand,3d crosshair");
+    // 默认空。复验证据（d6370da，22 行 sync 全是 merge=0.00 且无 [lavaflow:merge]）：
+    // 26.4 每帧只有 Item in hand 一份，3d crosshair 通道不存在——准心绘制走 GUI before blur，
+    // 白名单里那个名字永远匹配不到。Item in hand 与下一份之间常隔着 Item_to_GUI_item_atlas。
+    // 0053b8b 的前提（准心是独立纯色通道）在 26.4 不成立；全量放开会 DEVICE_LOST。
+    // 要在 26.4 试，只能显式加参数：-Dlavaflow.passMergeLabels=Item in hand,GUI before blur。
+    private static final java.util.Set<String> MERGEABLE = parseMergeableLabels();
 
-    private static java.util.Set<String> parseMergeableLabels(String fallback) {
-        String v = System.getProperty("lavaflow.passMergeLabels", fallback);
+    private static java.util.Set<String> parseMergeableLabels() {
+        String v = System.getProperty("lavaflow.passMergeLabels", "");
         if (v == null || v.isBlank()) return java.util.Set.of();
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         for (String part : v.split(",")) {
