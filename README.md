@@ -152,10 +152,12 @@ featureLevel = clamp(min(vkEnumerateInstanceVersion, 设备 apiVersion), 1.1, 1.
 精确掩码（`-Dlavaflow.narrowCopyBarrier=true`）只在 26.4 上做过实验，两种负载（8 区块 29.07 ms / 32 区块
 73.65 ms）都量不出收益，所以默认不启用，只保留开关做 A/B。
 
-**通道合并没有移植。** 26.2 合并的是 `Sky_disc` / `Sky_sun` / `Sky_moon`，这三个通道名只存在于 26.2 的
-Minecraft，26.3 的 jar 里搜不到，照搬白名单是永远匹配不上的死代码。26.4 那边试过 Main → Item in hand
-与 HUD 续画，都因为布局转换或水面闪烁不可行（见 26.4 的 `795ef14`），最后白名单清空。26.3 没有可合并的
-相邻同附件通道，所以不引入这套机制。
+**通道合并默认只合并一对：`Item in hand` + `3d crosshair`。** 这两个通道去掉深度附件后都是纯颜色、
+同区域，26.3 的 jar 里确实有这两个标签（26.2 的 `Sky_disc` / `Sky_sun` / `Sky_moon` 在 26.3 里不存在，
+那样的白名单会是死代码）。Main → 手持物品不可合（会闪水面，见 26.4 的 `795ef14`），不参与。
+
+`sync` 行末尾的 `merge=` 是实际续画次数：这一对真的合上了才不为 0，等于 0 就是没合。白名单可用
+`-Dlavaflow.passMergeLabels=A,B` 覆盖，`-Dlavaflow.noPassMerge=true` 整体关闭。
 
 ### 实测数据（Exynos 980 + PanVK）
 
