@@ -28,6 +28,9 @@ final class LavaFlowTransientMemory implements TransientMemory {
     /** 上一帧实际用到的块数（本帧走到最后一块 + 1），用来判断哪些块是多余的。 */
     private int mappedUsed;
     private int gpuUsed;
+    /** 块总字节数按增删增量维护：统计行每帧都要读，不必每次遍历块表求和。 */
+    private long mappedBytesTotal;
+    private long gpuBytesTotal;
     /**
      * 回收是巡检式的：每 {@link #TRIM_CHECK_FRAMES} 帧才扫一次块表，而不是每帧扫。
      * 扫一次只有 1～3 个元素，本身几乎不花时间；真正贵的是回收后又要重新分配
@@ -165,8 +168,13 @@ final class LavaFlowTransientMemory implements TransientMemory {
         MappedBlock block = mappedBlockIndex < 0 ? null : mappedBlocks.get(mappedBlockIndex);
         long offset = block == null ? 0 : alignUp(block.offset, requiredAlignment);
         if (block == null || offset + size > block.buffer.size()) {
-            int nextIndex = mappedBlockIndex + 1;
-            if (nextIndex < mappedBlocks.size() && mappedBlocks.get(nextIndex).buffer.size() >= size) {
+            // 向后找第一块装得下的：只看下一块会在块大小不一时跳过装得下的大块，
+            // 白建新块、块表越滚越大。
+            int nextIndex = -1;
+            for (int i = mappedBlockIndex + 1; i < mappedBlocks.size(); i++) {
+                if (mappedBlocks.get(i).buffer.size() >= size) { nextIndex = i; break; }
+            }
+            if (nextIndex >= 0) {
                 block = mappedBlocks.get(nextIndex);
             } else {
                 long capacity = Math.max(BLOCK_SIZE, alignUp(size, requiredAlignment));
@@ -175,6 +183,7 @@ final class LavaFlowTransientMemory implements TransientMemory {
                         ALL_GPU_USAGES | GpuBuffer.USAGE_MAP_WRITE, capacity);
                 block = new MappedBlock(buffer, buffer.map(false, true));
                 mappedBlocks.add(block);
+                mappedBytesTotal += buffer.size();
                 nextIndex = mappedBlocks.size() - 1;
             }
             mappedBlockIndex = nextIndex;
@@ -194,8 +203,11 @@ final class LavaFlowTransientMemory implements TransientMemory {
         GpuBlock block = gpuBlockIndex < 0 ? null : gpuBlocks.get(gpuBlockIndex);
         long offset = block == null ? 0 : alignUp(block.offset, requiredAlignment);
         if (block == null || offset + size > block.buffer.size()) {
-            int nextIndex = gpuBlockIndex + 1;
-            if (nextIndex < gpuBlocks.size() && gpuBlocks.get(nextIndex).buffer.size() >= size) {
+            int nextIndex = -1;
+            for (int i = gpuBlockIndex + 1; i < gpuBlocks.size(); i++) {
+                if (gpuBlocks.get(i).buffer.size() >= size) { nextIndex = i; break; }
+            }
+            if (nextIndex >= 0) {
                 block = gpuBlocks.get(nextIndex);
             } else {
                 long capacity = Math.max(BLOCK_SIZE, alignUp(size, requiredAlignment));
@@ -203,6 +215,7 @@ final class LavaFlowTransientMemory implements TransientMemory {
                         () -> "LavaFlow transient GPU block", ALL_GPU_USAGES, capacity);
                 block = new GpuBlock(buffer);
                 gpuBlocks.add(block);
+                gpuBytesTotal += buffer.size();
                 nextIndex = gpuBlocks.size() - 1;
             }
             gpuBlockIndex = nextIndex;
@@ -235,18 +248,10 @@ final class LavaFlowTransientMemory implements TransientMemory {
     }
 
     /** 已分配的 mapped 块总字节数（只增不减的高水位，16 MiB 一块）。 */
-    long mappedBytes() {
-        long total = 0;
-        for (MappedBlock block : mappedBlocks) total += block.buffer.size();
-        return total;
-    }
+    long mappedBytes() { return mappedBytesTotal; }
 
     /** 已分配的 device-local 块总字节数。 */
-    long gpuBytes() {
-        long total = 0;
-        for (GpuBlock block : gpuBlocks) total += block.buffer.size();
-        return total;
-    }
+    long gpuBytes() { return gpuBytesTotal; }
 
     int mappedBlockCount() { return mappedBlocks.size(); }
 
@@ -255,10 +260,8 @@ final class LavaFlowTransientMemory implements TransientMemory {
     void recycle() {
         frame++;
         // 高水位只增不减是真问题：一次图集上传之类的突发能把某个槽抬到 3 块（48 MiB），
-        // 之后就永久占着。真机数据：16MB(m1) 一次跳到 56MB(m3) 再不回落。
-        // 这里把闲置超过 TRIM_IDLE_FRAMES 的尾块归还，只留第一块打底——回收发生在
-        // prepareSlot 等过栅栏之后，块里的数据已经没人读了。
-        // 巡检节流：块表本来就只有一两项，但没必要每帧都扫；600 帧约 10 秒。
+        // 之后就永久占着（真机：16MB(m1) 一次跳到 56MB(m3) 再不回落）。这里按巡检节流归还
+        // 闲置尾块，判据见 trim()。回收发生在 prepareSlot 等过栅栏之后，块内的数据已无人读。
         if (frame % TRIM_CHECK_FRAMES == 0) {
             trim(mappedBlocks, true, mappedUsed);
             trim(gpuBlocks, false, gpuUsed);
@@ -288,10 +291,12 @@ final class LavaFlowTransientMemory implements TransientMemory {
             if (idle <= limit) continue;
             if (mapped) {
                 MappedBlock block = (MappedBlock) blocks.remove(i);
+                mappedBytesTotal -= block.buffer.size();
                 block.mapping.close();
                 block.buffer.close();
             } else {
                 GpuBlock block = (GpuBlock) blocks.remove(i);
+                gpuBytesTotal -= block.buffer.size();
                 block.buffer.close();
             }
         }
@@ -305,6 +310,8 @@ final class LavaFlowTransientMemory implements TransientMemory {
         for (GpuBlock block : gpuBlocks) block.buffer.close();
         mappedBlocks.clear();
         gpuBlocks.clear();
+        mappedBytesTotal = 0;
+        gpuBytesTotal = 0;
         mappedBlockIndex = gpuBlockIndex = -1;
     }
 

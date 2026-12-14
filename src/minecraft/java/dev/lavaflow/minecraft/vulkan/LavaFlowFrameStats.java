@@ -987,7 +987,7 @@ public final class LavaFlowFrameStats {
                 break;
             }
             if (shown++ > 0) sb.append(", ");
-            sb.append(e.getKey().replace(' ', '_')).append(' ')
+            sb.append(e.getKey()).append(' ')
                     .append(String.format("%.2f", e.getValue() / divisor));
         }
         return sb.append(']').toString();
@@ -1012,7 +1012,7 @@ public final class LavaFlowFrameStats {
         for (Map.Entry<String, long[]> entry : entries) {
             long[] value = entry.getValue();
             if (shown < 8) {
-                line.append(shown == 0 ? " " : " | ").append(entry.getKey().replace(' ', '_'))
+                line.append(shown == 0 ? " " : " | ").append(entry.getKey())
                         .append('\u00d7').append(value[0])
                         .append(" d=").append(value[1] / Math.max(1, value[0]));
                 shown++;
@@ -1039,7 +1039,7 @@ public final class LavaFlowFrameStats {
             if (samples <= 0) continue;
             if (shown < 6) {
                 if (shown > 0) line.append(' ');
-                line.append(entry.getKey().replace(' ', '_'))
+                line.append(entry.getKey())
                         .append('=').append(String.format("%.2f", windowAverage(entry)));
                 shown++;
             } else {
