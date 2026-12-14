@@ -35,8 +35,19 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private VkCommandBuffer commandBuffer;
     /** 同附件、同区域、只读不写的连续通道可以合并；26.2 的天空就是四小段连着画。 */
     private static final boolean PASS_MERGE = !Boolean.getBoolean("lavaflow.noPassMerge");
-    private static final java.util.Set<String> MERGEABLE = java.util.Set.of(
-            "Sky_disc", "Sky_sun", "Sky_moon");
+
+    private static java.util.Set<String> parseMergeableLabels() {
+        String v = System.getProperty("lavaflow.passMergeLabels", "");
+        if (v == null || v.isBlank()) return java.util.Set.of();
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        for (String part : v.split(",")) {
+            String t = part.trim();
+            if (!t.isEmpty()) out.add(t);
+        }
+        return java.util.Set.copyOf(out);
+    }
+    // 默认空（26.2 历史白名单 Sky_disc/Sky_sun/Sky_moon 已删）：机制保留，合并需显式配置。
+    private static final java.util.Set<String> MERGEABLE = parseMergeableLabels();
 
     private boolean renderPassOpen;
     /** 有缓冲被拷贝写过、但还没发屏障。 */
