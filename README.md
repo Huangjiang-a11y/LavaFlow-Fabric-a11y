@@ -152,12 +152,17 @@ featureLevel = clamp(min(vkEnumerateInstanceVersion, 设备 apiVersion), 1.1, 1.
 精确掩码（`-Dlavaflow.narrowCopyBarrier=true`）只在 26.4 上做过实验，两种负载（8 区块 29.07 ms / 32 区块
 73.65 ms）都量不出收益，所以默认不启用，只保留开关做 A/B。
 
-**通道合并默认只合并一对：`Item in hand` + `3d crosshair`。** 这两个通道去掉深度附件后都是纯颜色、
-同区域，26.3 的 jar 里确实有这两个标签（26.2 的 `Sky_disc` / `Sky_sun` / `Sky_moon` 在 26.3 里不存在，
-那样的白名单会是死代码）。Main → 手持物品不可合（会闪水面，见 26.4 的 `795ef14`），不参与。
+**通道合并默认关。** 机制保留（挂起结束 / 续画 / 收尾），白名单默认空：
+`-Dlavaflow.passMergeLabels=A,B` 可指定要合的对，`-Dlavaflow.noPassMerge=true` 整体关闭。
 
-`sync` 行末尾的 `merge=` 是实际续画次数：这一对真的合上了才不为 0，等于 0 就是没合。白名单可用
-`-Dlavaflow.passMergeLabels=A,B` 覆盖，`-Dlavaflow.noPassMerge=true` 整体关闭。
+实测记录（2026-12-14，26.4，Mali-G76）：把所有真实通道都放进白名单后，启动约 15 秒
+`vkWaitForFences` 报 `VK_ERROR_DEVICE_LOST`，且没有一条合并发生——被推迟结束的通道
+还开着，间隔里的通道外命令被录了进去。窄名单「Item in hand + 3d crosshair」量过也是
+0 次合并（两段之间必有布局转换），默认开只剩推迟风险、没有收益。Main → 手持物品不可合
+（会闪水面，见 26.4 的 `795ef14`），不参与。26.2 的 `Sky_disc` / `Sky_sun` / `Sky_moon`
+在 26.3 的 jar 里不存在，那样的白名单会永远匹配不上。
+
+`sync` 行末尾的 `merge=` 是实际续画次数：合上了才不为 0。
 
 ### 实测数据（Exynos 980 + PanVK）
 

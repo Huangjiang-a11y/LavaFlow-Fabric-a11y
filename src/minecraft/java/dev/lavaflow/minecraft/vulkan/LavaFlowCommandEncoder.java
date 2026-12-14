@@ -60,12 +60,13 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
      * 在 26.3 的 Minecraft 里不存在，照搬白名单等于死代码；候选对由 noteMergeCandidate 报出来再定。
      */
     private static final boolean PASS_MERGE = !Boolean.getBoolean("lavaflow.noPassMerge");
-    private static final java.util.Set<String> MERGEABLE =
-            parseMergeableLabels("Item in hand,3d crosshair");
+    // 默认空：全量放开在 26.4 真机 15 秒丢设备（VK_ERROR_DEVICE_LOST），窄名单量过也是 0 次合并。
+    // 机制保留，白名单用开关开：-Dlavaflow.passMergeLabels=Item in hand,3d crosshair。
+    private static final java.util.Set<String> MERGEABLE = parseMergeableLabels();
 
-    /** 默认白名单：手持物品 + 3d crosshair（两个标签在 26.3 的 jar 里都有，纯颜色、同区域）。 */
-    private static java.util.Set<String> parseMergeableLabels(String fallback) {
-        String v = System.getProperty("lavaflow.passMergeLabels", fallback);
+    /** 默认空（见白名单注释）。 */
+    private static java.util.Set<String> parseMergeableLabels() {
+        String v = System.getProperty("lavaflow.passMergeLabels", "");
         if (v.isBlank()) return java.util.Set.of();
         return new java.util.LinkedHashSet<>(java.util.List.of(v.split(",")));
     }
