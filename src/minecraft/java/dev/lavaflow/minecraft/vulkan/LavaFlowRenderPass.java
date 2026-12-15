@@ -492,6 +492,8 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
                     area.x(), area.y(), area.width(), area.height(), passLabel())) {
                 return;
             }
+            encoder.noteMergeCandidate(false, beginRenderPass, framebuffer,
+                    area.x(), area.y(), area.width(), area.height(), passLabel(), hasClears);
         }
         VkRenderPassBeginInfo begin = VkRenderPassBeginInfo.calloc(stack).sType$Default()
                 .renderPass(beginRenderPass).framebuffer(framebuffer).pClearValues(clearValues);
