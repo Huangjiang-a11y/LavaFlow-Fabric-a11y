@@ -36,6 +36,18 @@ public final class LavaFlowLog {
     static final boolean VERBOSE = Boolean.getBoolean("lavaflow.logVerbose");
     /** 放行逐通道原始行（默认只在五秒汇总里给聚合结果）。 */
     static final boolean PASS_RAW = Boolean.getBoolean("lavaflow.logPassRaw");
+    /**
+     * 三个独立的调试报告开关，互不牵连：
+     * <ul>
+     *   <li>{@code -Dlavaflow.debugBinds=true}：每条管线首次绑定打一行 [LavaFlow bind]（声明与实际子通道/颜色数对比）；</li>
+     *   <li>{@code -Dlavaflow.mergeCandidates=true}：报通道合并候选对 [lavaflow:merge-candidate]；</li>
+     *   <li>{@code -Dlavaflow.logPack=true}：multiDraw 打包第一次生效时打一行 [lavaflow:pack]。</li>
+     * </ul>
+     * 都默认关；真故障行（通道泄漏、结束通道失败、sync2 回退）不走这些开关。
+     */
+    static final boolean DEBUG_BINDS = Boolean.getBoolean("lavaflow.debugBinds");
+    static final boolean MERGE_CANDIDATES = Boolean.getBoolean("lavaflow.mergeCandidates");
+    static final boolean LOG_PACK = Boolean.getBoolean("lavaflow.logPack");
 
     /**
      * 日志语言：中文或英文，缺省英文。

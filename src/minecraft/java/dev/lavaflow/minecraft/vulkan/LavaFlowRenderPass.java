@@ -1195,8 +1195,8 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         // OIT 管线一条一条打一次：声明的子通道/颜色数 vs 实际绑定时所在的子通道/颜色数。
         // "水变绿"这类错位只会表现在画面上，这一行是唯一能把"管线以为自己在几号子通道"
         // 和"我们真正在几号子通道"摆在一起看的地方。
-        // 并到 logVerbose 下：默认不再逐管线打 [bind]。要看声明 vs 实际的子通道/颜色数时再开。
-        if (LavaFlowLog.VERBOSE && BIND_REPORTED.add(pipeline.name())) {
+        // 由 -Dlavaflow.debugBinds=true 打开；原因同上方注释。
+        if (LavaFlowLog.DEBUG_BINDS && BIND_REPORTED.add(pipeline.name())) {
             StringBuilder sb = new StringBuilder("[bind] ").append(pipeline.name())
                     .append(" declaredSubpass=").append(pipeline.declaredSubpass())
                     .append(" activeSubpass=").append(activeSubpass)
@@ -1593,7 +1593,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             packed++;
         }
         if (packed == 0) return;
-        if (!PACK_LOGGED && LavaFlowLog.VERBOSE) {
+        if (!PACK_LOGGED && LavaFlowLog.LOG_PACK) {
             PACK_LOGGED = true;
             LavaFlowLog.info("pack", "multiDraw pack ENGAGED: first batch " + drawCount + " records -> 1 command");
         }
