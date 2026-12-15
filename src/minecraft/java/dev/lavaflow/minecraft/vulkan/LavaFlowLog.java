@@ -36,6 +36,8 @@ public final class LavaFlowLog {
     static final boolean VERBOSE = Boolean.getBoolean("lavaflow.logVerbose");
     /** 放行逐通道原始行（默认只在五秒汇总里给聚合结果）。 */
     static final boolean PASS_RAW = Boolean.getBoolean("lavaflow.logPassRaw");
+    /** -Dlavaflow.mergeCandidates=true 才报通道合并候选对；与 26.4 同名同义，默认关。 */
+    static final boolean MERGE_CANDIDATES = Boolean.getBoolean("lavaflow.mergeCandidates");
 
     /** 日志语言：中文或英文，缺省英文。-Dlavaflow.lang=zh|zh_cn|en，其次 user.language。 */
     private static final boolean CHINESE = detectChinese();
