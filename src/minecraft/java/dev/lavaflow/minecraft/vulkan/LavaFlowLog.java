@@ -37,6 +37,22 @@ public final class LavaFlowLog {
     /** 放行逐通道原始行（默认只在五秒汇总里给聚合结果）。 */
     static final boolean PASS_RAW = Boolean.getBoolean("lavaflow.logPassRaw");
 
+    /**
+     * 日志语言：中文或英文，缺省英文。取值顺序：-Dlavaflow.lang=zh|zh_cn|en，其次 user.language。
+     */
+    private static final boolean CHINESE = detectChinese();
+
+    private static boolean detectChinese() {
+        String raw = System.getProperty("lavaflow.lang", "").trim().toLowerCase(java.util.Locale.ROOT);
+        if (raw.isEmpty()) raw = System.getProperty("user.language", "").trim().toLowerCase(java.util.Locale.ROOT);
+        return raw.startsWith("zh") || raw.equals("chinese") || raw.equals("cn");
+    }
+
+    /** 双语文案：中文环境取前者，否则取后者（英文）。 */
+    public static String t(String zh, String en) {
+        return CHINESE ? zh : en;
+    }
+
     private static final System.Logger LOGGER = System.getLogger("LavaFlow");
 
     static {

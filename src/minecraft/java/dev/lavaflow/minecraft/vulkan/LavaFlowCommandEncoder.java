@@ -511,7 +511,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 check(result, what);
                 return;
             }
-            LOGGER.log(System.Logger.Level.WARNING, what + " 已等超过 5 秒（GPU 可能被降频或卡住），继续等");
+            LOGGER.log(System.Logger.Level.WARNING, what
+                    + LavaFlowLog.t(" 已等超过 5 秒（GPU 可能被降频或卡住），继续等",
+                            " has waited over 5 s (GPU may be throttled or stuck); still waiting"));
         }
     }
 
@@ -1073,7 +1075,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 return;
             } catch (Throwable failure) {
                 sync2Failed = true;
-                System.err.println("[lavaflow] sync2 失败，退回 vkCmdPipelineBarrier: src=0x"
+                System.err.println("[lavaflow] " + LavaFlowLog.t("sync2 失败，退回 vkCmdPipelineBarrier: ",
+                        "sync2 failed, falling back to vkCmdPipelineBarrier: ") + "src=0x"
                         + Integer.toHexString(srcStage) + " dst=0x" + Integer.toHexString(dstStage)
                         + " mem=" + (memory == null ? 0 : memory.capacity())
                         + " buf=" + (buffers == null ? 0 : buffers.capacity())
