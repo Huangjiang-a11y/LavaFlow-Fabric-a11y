@@ -698,9 +698,11 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         String pair = lastMergeLabel + "->" + label;
         if (mergeCandidatesReported.add(pair)) {
             System.err.println("[lavaflow:merge-candidate] " + pair
-                    + LavaFlowLog.t(" 同附件同区域、下一份无清屏；加进 -Dlavaflow.passMergeLabels 可试合并",
-                            " shares attachments and area, next pass has no clears;"
-                                    + " add to -Dlavaflow.passMergeLabels to try merging"));
+                    + LavaFlowLog.t(" 同附件同区域、下一份无清屏（仅形状上可合；"
+                                    + "下一份若采样上一份写过的附件，合了会被采样交接立刻拆开，等于白合）",
+                            " shares attachments and area, next pass has no clears"
+                                    + " (shape only; if the next pass samples what the previous one wrote,"
+                                    + " merging gains nothing — the sampled handoff splits it right back)"));
         }
     }
 
