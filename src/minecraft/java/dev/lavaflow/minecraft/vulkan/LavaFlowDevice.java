@@ -74,12 +74,26 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
         // constrains how many draws one call may carry.
         int maxInterleavedDraws = Integer.MAX_VALUE;
         int physMaxTex = limits.maxImageDimension2D();
-        // Trust the hardware-reported maxImageDimension2D when it is at least 8192. On modern
-        // desktop GPUs (GTX 1080 Ti / RTX 4090 etc.) that value is 16384; clamping to 8192 here
-        // would waste VRAM headroom. Fall back to 8192 only when the driver reports something
-        // smaller (the Mali-G76 bug returns 0 here).
-        int maxTex = physMaxTex >= 8192 ? physMaxTex : 8192;
-        LOGGER.log(System.Logger.Level.INFO, "LavaFlow maxTextureSize=" + maxTex + "; device raw limits.maxImageDimension2D=" + physMaxTex);
+        // Trust the hardware-reported maxImageDimension2D when it is at least 4096. On modern
+        // desktop GPUs that value is 16384; clamping lower would waste VRAM headroom. Fall back to
+        // 4096 only when the driver reports something smaller (the Mali-G76 bug returns 0 here) —
+        // 4096 still covers every vanilla texture and costs less than 8192 if the report was wrong.
+        //
+        // -Dlavaflow.forceMaxTextureSize=N 直接指定，仍被设备自报上限夹住并打日志。
+        int forcedTex = Integer.getInteger("lavaflow.forceMaxTextureSize", 0);
+        int maxTex;
+        if (forcedTex > 0) {
+            maxTex = physMaxTex > 0 ? Math.min(forcedTex, physMaxTex) : forcedTex;
+            if (maxTex != forcedTex) {
+                LOGGER.log(System.Logger.Level.WARNING, "lavaflow.forceMaxTextureSize=" + forcedTex
+                        + " 超过设备上限，已夹到 " + maxTex);
+            }
+        } else {
+            maxTex = physMaxTex >= 4096 ? physMaxTex : 4096;
+        }
+        LOGGER.log(System.Logger.Level.INFO, "LavaFlow maxTextureSize=" + maxTex
+                + (forcedTex > 0 ? "（强制指定）" : "")
+                + "; device raw limits.maxImageDimension2D=" + physMaxTex);
         DeviceLimits blazeLimits = new DeviceLimits(maxAnisotropy, (int)limits.minUniformBufferOffsetAlignment(),
                 maxTex, maxMemoryAllocationSize, maxInterleavedDraws,
                 limits.maxColorAttachments());
