@@ -835,9 +835,13 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                 layoutViews != null ? layoutViews : views, outputWidth, outputHeight);
         legacyFramebuffer = framebuffer;
         RenderPass.RenderArea area = descriptor.renderArea();
-        if (!resume && encoder.resumeIntoPass(false, beginRenderPass, framebuffer,
-                area.x(), area.y(), area.width(), area.height(), passLabel())) {
-            return;
+        if (!resume) {
+            if (encoder.resumeIntoPass(false, beginRenderPass, framebuffer,
+                    area.x(), area.y(), area.width(), area.height(), passLabel())) {
+                return;
+            }
+            encoder.noteMergeCandidate(false, beginRenderPass, framebuffer,
+                    area.x(), area.y(), area.width(), area.height(), passLabel(), hasClears);
         }
         VkRenderPassBeginInfo begin = VkRenderPassBeginInfo.calloc(stack).sType$Default()
                 .renderPass(beginRenderPass).framebuffer(framebuffer).pClearValues(clearValues);

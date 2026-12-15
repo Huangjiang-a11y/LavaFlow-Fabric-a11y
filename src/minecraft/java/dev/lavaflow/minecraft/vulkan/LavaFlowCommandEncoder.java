@@ -142,10 +142,18 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
 
     private boolean pendingPassEnd;
     private boolean pendingPassDynamic;
+    private boolean lastMergeDynamic;
     private long pendingRenderPass = -1;
     private long pendingFramebuffer = -1;
     private int pendingX, pendingY, pendingW, pendingH;
     private String pendingLabel = "";
+    // 候选对诊断：记录刚结束那份通道的形状，下一份开始时比较一次。只报告，不改变行为。
+    private String lastMergeLabel = "";
+    private long lastMergeRenderPass = -1;
+    private long lastMergeFramebuffer = -1;
+    private int lastMergeX, lastMergeY, lastMergeW, lastMergeH;
+    private boolean lastMergeStored;
+    private final java.util.Set<String> mergeCandidatesReported = new java.util.HashSet<>();
     /**
      * 挂起通道的计时槽。vkCmdWriteTimestamp 只许录在渲染通道之外，所以通道被推迟结束时不能照常
      * 写时间戳——留到 endPassNow 真正结束之后再写。合并成功时保留最早那一个，两段合起来的时长
@@ -663,6 +671,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     /** 通道结束时问一句：能不能先不结束、留给下一份同附件通道接着画。 */
     boolean closePassForMerge(boolean dynamic, long renderPass, long framebuffer,
                               int x, int y, int width, int height, boolean allStored, String label) {
+        lastMergeLabel = label; lastMergeRenderPass = renderPass; lastMergeFramebuffer = framebuffer;
+        lastMergeX = x; lastMergeY = y; lastMergeW = width; lastMergeH = height;
+        lastMergeDynamic = dynamic; lastMergeStored = allStored;
         if (!PASS_MERGE || dynamic || !allStored || !mergeable(label)) {
             endPassNow(); return false;
         }
@@ -670,6 +681,27 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         pendingFramebuffer = framebuffer; pendingX = x; pendingY = y; pendingW = width; pendingH = height;
         pendingLabel = label;
         return true;
+    }
+
+    /**
+     * 候选对诊断：与刚结束的上一份同 renderPass/framebuffer/区域、上一份全 STORE、当前不带清屏、
+     * 且两边都不在白名单里时，报一次"这一对也许能合并"。只报告；要试就把标签写进
+     * -Dlavaflow.passMergeLabels 做 A/B。
+     */
+    void noteMergeCandidate(boolean dynamic, long renderPass, long framebuffer,
+                            int x, int y, int width, int height, String label, boolean hasClears) {
+        if (!PASS_MERGE || dynamic != lastMergeDynamic || renderPass != lastMergeRenderPass
+                || framebuffer != lastMergeFramebuffer || x != lastMergeX || y != lastMergeY
+                || width != lastMergeW || height != lastMergeH || !lastMergeStored || hasClears
+                || label.equals(lastMergeLabel)
+                || mergeable(label) || mergeable(lastMergeLabel)) return;
+        String pair = lastMergeLabel + "->" + label;
+        if (mergeCandidatesReported.add(pair)) {
+            System.err.println("[lavaflow:merge-candidate] " + pair
+                    + LavaFlowLog.t(" 同附件同区域、下一份无清屏；加进 -Dlavaflow.passMergeLabels 可试合并",
+                            " shares attachments and area, next pass has no clears;"
+                                    + " add to -Dlavaflow.passMergeLabels to try merging"));
+        }
     }
 
     /** 下一份通道开始前问一句：能直接接着上一个通道画吗（不结束、不重开）。 */
