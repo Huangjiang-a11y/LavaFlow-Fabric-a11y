@@ -256,6 +256,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         boundIndexHandle = 0;
         boundIndexType = -1;
         lastDepthCleared = 0;
+        depthClearPassEpoch = renderPassEpoch;
         warBarrierDoneThisFrame = false;
         inPassBufferWritePending = false;
         if (timestampPool != 0) {
@@ -577,6 +578,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     @Override public TransientMemory transientMemory() { return transientMemory; }
     @Override public RenderPassBackend createRenderPass(RenderPassDescriptor descriptor) {
         if (renderPassOpen) throw new IllegalStateException("A render pass is already open");
+        renderPassEpoch++;
         // 有缓冲写挂着时，先把挂起通道真正结束：通道外屏障不能在开着的通道里发。
         // 没有挂账时保留挂起状态，留给 beginLegacy 的 resumeIntoPass 判断。
         if (bufferWriteBarrierPending) endPassNow();
@@ -816,8 +818,15 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
      * 切一刀。要跳过必须能证明"这张深度图自上次清屏后没有被任何东西写过"，26.3 没有那个记账
      * （26.4 用 depthClearPassEpoch 做），所以这里干脆不清不跳。
      */
-    private static final boolean SKIP_REPEAT_DEPTH_CLEAR = Boolean.getBoolean("lavaflow.skipRepeatDepthClear");
+    private static final boolean SKIP_REPEAT_DEPTH_CLEAR = !Boolean.getBoolean("lavaflow.noSkipRepeatDepthClear");
     private long lastDepthCleared;
+    /**
+     * 上次清深度之后开过几次通道。跳过重复清屏必须带上这一条：两次清之间若开过任何通道
+     * （世界、实体、粒子），深度图里就有新内容，那一清必须发——否则第一人称手臂会拿世界的
+     * 深度做测试，被近处方块切出一道口子。26.4 同源判据。
+     */
+    private long depthClearPassEpoch;
+    private long renderPassEpoch;
     /** 深度清屏诊断，默认关闭：{@code -Dlavaflow.depthDebug=true} 才打，且只打前若干行。 */
     private static final boolean DEPTH_DEBUG = Boolean.getBoolean("lavaflow.depthDebug");
     private int depthDebugBudget = 40;
@@ -855,8 +864,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
 
     void clearDepthImmediate(LavaFlowGpuTexture texture, double value) {
         // 每帧两次整屏深度清各带两条整图布局转换；第二次清之后没有读者，直接跳过。
-        if (SKIP_REPEAT_DEPTH_CLEAR && lastDepthCleared == texture.handle()) return;
+        if (SKIP_REPEAT_DEPTH_CLEAR && lastDepthCleared == texture.handle()
+                && depthClearPassEpoch == renderPassEpoch) return;
         lastDepthCleared = texture.handle();
+        depthClearPassEpoch = renderPassEpoch;
         boolean keepLayout = LavaFlowVk.clearGen() && texture.layout() == VK_IMAGE_LAYOUT_GENERAL;
         if (!keepLayout) {
             transition(texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
