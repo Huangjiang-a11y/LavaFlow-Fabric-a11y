@@ -669,7 +669,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         String pair = lastMergeLabel + "->" + label;
         if (mergeCandidatesReported.add(pair)) {
             System.err.println("[lavaflow:merge-candidate] " + pair
-                    + " 同附件同区域、下一份无清屏；加进 -Dlavaflow.passMergeLabels 可试合并");
+                    + " 同附件同区域、下一份无清屏（仅形状上可合；下一份若采样上一份写过的附件，"
+                    + "合了会被采样交接立刻拆开，等于白合）");
         }
     }
 
