@@ -45,10 +45,34 @@ public final class LavaFlowLog {
      */
     private static final boolean CHINESE = detectChinese();
 
+    /**
+     * 日志语言判定。
+     *
+     * <p>主依据是启动器传进来的 JVM 参数 {@code -Duser.language=zh -Duser.country=CN}
+     * （Fold Craft Launcher 之类的启动器会自动带上），所以玩家什么都不用配：系统是中文环境
+     * 就是中文日志。{@code -Dlavaflow.lang=zh|en} 只是显式覆盖，用来在中文系统上跑英文日志
+     * （贴 issue 时用）。两者都没有时——比如桌面 CI——用英文。
+     */
     private static boolean detectChinese() {
-        String raw = System.getProperty("lavaflow.lang", "").trim().toLowerCase(java.util.Locale.ROOT);
-        if (raw.isEmpty()) raw = System.getProperty("user.language", "").trim().toLowerCase(java.util.Locale.ROOT);
-        return raw.startsWith("zh") || raw.equals("chinese") || raw.equals("cn");
+        String forced = System.getProperty("lavaflow.lang", "").trim().toLowerCase(java.util.Locale.ROOT);
+        if (!forced.isEmpty()) {
+            return forced.startsWith("zh") || forced.equals("chinese") || forced.equals("cn");
+        }
+        String language = System.getProperty("user.language", "").trim().toLowerCase(java.util.Locale.ROOT);
+        if (language.isEmpty()) {
+            // user.language 缺失时看 Locale.getDefault()，某些启动器只改 Locale 不设属性。
+            language = java.util.Locale.getDefault().getLanguage().toLowerCase(java.util.Locale.ROOT);
+        }
+        return language.startsWith("zh");
+    }
+
+    /** 语言判定结果只打一次：出问题时先确认它到底走的中文还是英文。 */
+    private static void reportLanguage() {
+        String forced = System.getProperty("lavaflow.lang", "");
+        LOGGER.log(System.Logger.Level.INFO, "[lavaflow:log] language=" + (CHINESE ? "zh" : "en")
+                + " (user.language=" + System.getProperty("user.language", "-")
+                + ", user.country=" + System.getProperty("user.country", "-")
+                + (forced.isEmpty() ? "" : ", lavaflow.lang=" + forced) + ")");
     }
 
     /** 双语文案：中文环境取前者，否则取后者（英文）。 */
@@ -60,6 +84,7 @@ public final class LavaFlowLog {
 
     static {
         installLineFormatter();
+        reportLanguage();
     }
     private static final Map<String, Long> LAST_AT = new HashMap<>();
     private static final Map<String, Boolean> SEEN = new HashMap<>();
