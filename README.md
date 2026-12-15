@@ -48,7 +48,7 @@ LavaFlow 是 Minecraft Blaze3D API 的实验性 Vulkan 1.1 图形后端。它用
 | 模组加载器 | Fabric Loader 0.19.5 或更高 |
 | Minecraft 运行时 | Java 25 |
 | 图形 API | Vulkan 1.1 |
-| Sodium（可选） | 0.9.2（实测版本） |
+| Sodium（可选） | 0.9.4 及以上（只影响 Sodium 地形路径，见下方说明） |
 | Vitrail Shaders | 不兼容：`breaks` 声明，装了它加载器直接拒绝启动（见"已知限制"） |
 | Iris Shaders | 不兼容（1.12.4 起含 Vulkan 路径的版本同样如此）：`breaks` 声明（见"已知限制"） |
 | 桌面 smoke 渲染器 | Java 21 字节码 |
@@ -277,7 +277,11 @@ src/
 
 Sodium 通过检测 Minecraft 自有的 `VulkanDevice` 来选择绘制路径，因此一个外部的 Vulkan 后端原本会被当作 OpenGL，Sodium 会发起 OpenGL 调用。`DrawBackendMixin` 注入 `DrawBackend.chooseBackend`，在识别出 LavaFlow 设备时直接给出 Vulkan 路径。
 
-Sodium 0.9.2 通过 Blaze3D 渲染通道 API 发起地形绘制（`RenderPass.multiDrawIndexed` / `RenderPass.drawIndexedIndirect`），并自行在管线上声明 push-constant 大小（`RenderPipeline.Builder.withPushConstantSize`）。**LavaFlow 只需让 Sodium 认出自己是 Vulkan 设备**，无需向它交出命令缓冲、管线布局或描述符集——更早的 Sodium 版本需要这些，0.9.2 已不再需要，相关桥接代码随之移除。
+**这一节只对装了 Sodium 的人有意义**：`fabric.mod.json` 不声明对 Sodium 的依赖或建议，没装 Sodium 时启动器不提示，LavaFlow 照常工作。兼容层按类存在与否接线：检测到 `net.caffeinemc.mods.sodium.client.gpu.device.backend.DrawBackend`（Sodium 0.9.4 起的包名）就应用 mixin，否则整份配置跳过。
+
+因此 **Sodium 需要 0.9.4 及以上**：0.9.3 及更早的 `DrawBackend` 不在这个包名下，兼容 mixin 不应用，Sodium 会把 LavaFlow 当成 OpenGL 设备、走它的 OpenGL 路径，而 Vulkan-only 设备上没有 OpenGL，地形画不出来。
+
+Sodium 0.9.4+ 通过 Blaze3D 渲染通道 API 发起地形绘制（`RenderPass.multiDrawIndexed` / `RenderPass.drawIndexedIndirect`），并自行在管线上声明 push-constant 大小（`RenderPipeline.Builder.withPushConstantSize`）。**LavaFlow 只需让 Sodium 认出自己是 Vulkan 设备**，无需向它交出命令缓冲、管线布局或描述符集——更早的 Sodium 版本需要这些，0.9.2 已不再需要，相关桥接代码随之移除。
 
 设备识别由 `GpuDeviceBackendAccessor` 读取 `backend` 字段完成，该 mixin 声明在**核心**配置中而非 Sodium 配置中，因为需要这个答案的不止 Sodium（见下文 AsyncParticles）。字段位于**具体类** `FrontendGpuDevice` 上（26.3 的 `GpuDevice` 是纯接口，没有字段），因此 mixin 必须指向具体类：指向接口会导致访问器方法根本不被生成，直到有人询问设备类型时才以 `AbstractMethodError` 崩溃。
 
