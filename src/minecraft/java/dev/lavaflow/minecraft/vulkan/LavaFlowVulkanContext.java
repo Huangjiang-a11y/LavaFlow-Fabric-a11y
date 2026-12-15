@@ -660,7 +660,36 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
      * {@code VkPhysicalDeviceVulkan13Features} 只会拿回全 false。Android 的 loader 只报 1.1，
      * 所以真机上核心 1.3 入口名永远不会被导出，只能走扩展路径。
      */
+    private static int forcedInstanceApiVersion() {
+        String raw = System.getProperty("lavaflow.forceVulkanVersion", "").trim();
+        if (raw.isEmpty()) return 0;
+        try {
+            String[] parts = raw.split("\\.");
+            int major = Integer.parseInt(parts[0]);
+            int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
+            if (major != 1) {
+                System.getLogger("LavaFlow").log(System.Logger.Level.WARNING,
+                        "lavaflow.forceVulkanVersion=" + raw + " 不支持（只认 1.x），已忽略");
+                return 0;
+            }
+            int version = (1 << 22) | (minor << 12);
+            return Math.max(API_1_1, Math.min(version, API_1_4));
+        } catch (RuntimeException ignored) {
+            System.getLogger("LavaFlow").log(System.Logger.Level.WARNING,
+                    "lavaflow.forceVulkanVersion=" + raw + " 无法解析（形如 1.2），已忽略");
+            return 0;
+        }
+    }
+
+    /** -Dlavaflow.forceVulkanVersion=1.2 强制实例声明的 API 版本（1.1～1.4）。 */
     private static int probeInstanceApiVersion() {
+        int forced = forcedInstanceApiVersion();
+        if (forced != 0) {
+            System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
+                    "[vulkan] 实例 API 版本被 lavaflow.forceVulkanVersion 指定为 {0}.{1}",
+                    forced >>> 22, (forced >>> 12) & 0x3FF);
+            return forced;
+        }
         int loader = VK_API_VERSION_1_1;
         try (MemoryStack stack = stackPush()) {
             IntBuffer version = stack.mallocInt(1);
