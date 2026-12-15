@@ -185,6 +185,8 @@ public final class LavaFlowFrameStats {
     // subtracts the baseline taken at its previous run, so one line describes one window the same way every
     // other counter here does — and the lifetime totals stay readable by tests between reports.
     private static final Map<String, double[]> passGpuMillis = new HashMap<>();
+    /** 通道 GPU 时间表的标签上界，防止长局里随标签变化无限增长。 */
+    private static final int PASS_GPU_LABEL_LIMIT = 128;
     private static final Map<String, double[]> passGpuMillisAtReport = new HashMap<>();
     private static long timedPasses;
     private static long timedPassesAtReport;
@@ -520,6 +522,12 @@ public final class LavaFlowFrameStats {
      */
     public static void passGpuCompleted(String label, double millis) {
         if (!ENABLED) return;
+        // 与 passSequences 同样封顶：标签表只统计本窗口出现过的通道，未封顶时会随资源包/图集
+        // 变动一直攒（键是通道标签字符串，永不清空）。满了就整表清一次，下一窗口重建。
+        if (passGpuMillis.size() >= PASS_GPU_LABEL_LIMIT && !passGpuMillis.containsKey(label)) {
+            passGpuMillis.clear();
+            passGpuMillisAtReport.clear();
+        }
         double[] total = passGpuMillis.computeIfAbsent(label, key -> new double[2]);
         total[0] += millis;
         total[1] += 1;
