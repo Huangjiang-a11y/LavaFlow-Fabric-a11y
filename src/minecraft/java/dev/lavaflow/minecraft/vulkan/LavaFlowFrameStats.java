@@ -67,6 +67,9 @@ public final class LavaFlowFrameStats {
     private static long bufferBarriersAtReport;
     private static long memoryBarriersAtReport;
     private static long resumesAtReport;
+    /** 真正续画成功的次数（通道合并）；白名单为空时恒为 0。 */
+    private static long mergeHits;
+    private static long mergeHitsAtReport;
     /** 瞬态内存高水位快照（mapped / device-local 的字节数与块数）。 */
     private static long tmemMappedBytes;
     private static long tmemGpuBytes;
@@ -201,6 +204,11 @@ public final class LavaFlowFrameStats {
         tmemGpuBytes = gpuBytes;
         tmemMappedBlocks = mappedBlocks;
         tmemGpuBlocks = gpuBlocks;
+    }
+
+    public static void mergeTaken() {
+        if (!ENABLED) return;
+        mergeHits++;
     }
 
     public static void passBegun(boolean resume) {
@@ -609,6 +617,7 @@ public final class LavaFlowFrameStats {
         bufferBarriersAtReport = bufferBarriers;
         memoryBarriersAtReport = memoryBarriers;
         resumesAtReport = resumes;
+        mergeHitsAtReport = mergeHits;
         passesBegunAtReport = passesBegun;
         uploadCallsAtReport = uploadCalls;
         uploadBytesAtReport = uploadBytes;
@@ -654,6 +663,7 @@ public final class LavaFlowFrameStats {
                 : (bufferBarriers - bufferBarriersAtReport) / (double) framesSince;
         double memoryPerFrame = framesSince == 0 ? 0
                 : (memoryBarriers - memoryBarriersAtReport) / (double) framesSince;
+        double mergePerFrame = framesSince == 0 ? 0 : (mergeHits - mergeHitsAtReport) / (double) framesSince;
         double resumePerFrame = framesSince == 0 ? 0
                 : (resumes - resumesAtReport) / (double) framesSince;
         double passesPerFrameDiag = framesSince == 0 ? 0
@@ -744,11 +754,11 @@ public final class LavaFlowFrameStats {
                 vertexBindCallsPerFrame, vertexRebindRatio, pushesPerFrame, uniformChangesPerFrame));
         StringBuilder sync = new StringBuilder("[lavaflow:sync] ").append(String.format(
                 "barriers=%.1f (image=%.1f buf=%.1f mem=%.1f) copy=%.1f submits=%.1f up=%.1f upKB=%.0f"
-                        + " resume=%.1f/%.1f tmem=%.1fMB(m%d)/%.1fMB(g%d)",
+                        + " resume=%.1f/%.1f merge=%.2f tmem=%.1fMB(m%d)/%.1fMB(g%d)",
                 barriersPerFrame,
                 imagePerFrame, bufferPerFrame, memoryPerFrame,
                 copyBarriersPerFrame, submitsPerFrame, uploadsPerFrame, uploadKbPerFrame,
-                resumePerFrame, passesPerFrameDiag,
+                resumePerFrame, passesPerFrameDiag, mergePerFrame,
                 tmemMappedBytes / 1048576.0, tmemMappedBlocks,
                 tmemGpuBytes / 1048576.0, tmemGpuBlocks));
         if (indirectNativePerFrame + indirectExpandedPerFrame + indirectSplitPerFrame
