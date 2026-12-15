@@ -40,10 +40,25 @@ public final class LavaFlowLog {
     /** 日志语言：中文或英文，缺省英文。-Dlavaflow.lang=zh|zh_cn|en，其次 user.language。 */
     private static final boolean CHINESE = detectChinese();
 
+    /** 主依据是启动器传的 -Duser.language=zh；lavaflow.lang 只是显式覆盖；都没有用英文。 */
     private static boolean detectChinese() {
-        String raw = System.getProperty("lavaflow.lang", "").trim().toLowerCase(java.util.Locale.ROOT);
-        if (raw.isEmpty()) raw = System.getProperty("user.language", "").trim().toLowerCase(java.util.Locale.ROOT);
-        return raw.startsWith("zh") || raw.equals("chinese") || raw.equals("cn");
+        String forced = System.getProperty("lavaflow.lang", "").trim().toLowerCase(java.util.Locale.ROOT);
+        if (!forced.isEmpty()) {
+            return forced.startsWith("zh") || forced.equals("chinese") || forced.equals("cn");
+        }
+        String language = System.getProperty("user.language", "").trim().toLowerCase(java.util.Locale.ROOT);
+        if (language.isEmpty()) {
+            language = java.util.Locale.getDefault().getLanguage().toLowerCase(java.util.Locale.ROOT);
+        }
+        return language.startsWith("zh");
+    }
+
+    private static void reportLanguage() {
+        String forced = System.getProperty("lavaflow.lang", "");
+        LOGGER.log(System.Logger.Level.INFO, "[lavaflow:log] language=" + (CHINESE ? "zh" : "en")
+                + " (user.language=" + System.getProperty("user.language", "-")
+                + ", user.country=" + System.getProperty("user.country", "-")
+                + (forced.isEmpty() ? "" : ", lavaflow.lang=" + forced) + ")");
     }
 
     /** 双语文案：中文环境取前者，否则取后者（英文）。 */
@@ -55,6 +70,7 @@ public final class LavaFlowLog {
 
     static {
         installLineFormatter();
+        reportLanguage();
     }
     private static final Map<String, Long> LAST_AT = new HashMap<>();
     private static final Map<String, Boolean> SEEN = new HashMap<>();
