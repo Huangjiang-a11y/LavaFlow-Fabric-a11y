@@ -145,7 +145,7 @@ public final class LavaFlowFrameStats {
     // other counter here does — and the lifetime totals stay readable by tests between reports.
     private static final Map<String, double[]> passGpuMillis = new HashMap<>();
     /** 通道 GPU 时间表的标签上界（与 passSequences 同理，防止长局无限增长）。 */
-    private static final int PASS_GPU_LABEL_LIMIT = 128;
+    private static final int PASS_GPU_LABEL_LIMIT = 256;
     private static final Map<String, double[]> passGpuMillisAtReport = new HashMap<>();
     private static long timedPasses;
     private static long timedPassesAtReport;
