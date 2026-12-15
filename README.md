@@ -104,7 +104,7 @@ featureLevel = clamp(min(vkEnumerateInstanceVersion, 设备 apiVersion), 1.1, 1.
 - Vulkan 原生纹理传输、blit、清除与呈现
 - 缩放与交换链重建处理
 - 最终呈现 blit 时反转目标 Y 坐标
-- Sodium 0.9.1 兼容：Sodium 的 Vulkan 地形路径在 LavaFlow 上运行，而非回退到 OpenGL
+- Sodium 0.9.4+ 兼容：Sodium 的 Vulkan 地形路径在 LavaFlow 上运行，而非回退到 OpenGL（见下方说明）
 
 LavaFlow 使用顺时针前面，且不启用 shaderc 的 invert-Y 选项。这些约定是为了匹配 Minecraft 官方 Vulkan 后端的行为。
 
@@ -176,6 +176,11 @@ src/
 ```
 
 ### Sodium 兼容说明
+
+**这一节只对装了 Sodium 的人有意义**：`fabric.mod.json` 不声明对 Sodium 的依赖或建议，没装 Sodium 时启动器不提示，LavaFlow 照常工作。兼容层按类存在与否接线：检测到 `net.caffeinemc.mods.sodium.client.gpu.device.backend.DrawBackend`（Sodium 0.9.4 起的包名）就应用 mixin，否则整份配置跳过。
+
+因此 **Sodium 需要 0.9.4 及以上**：0.9.3 及更早的 `DrawBackend` 不在这个包名下，兼容 mixin 不应用，Sodium 会把 LavaFlow 当成 OpenGL 设备、走它的 OpenGL 路径，而 Vulkan-only 设备上没有 OpenGL，地形画不出来。
+
 
 Sodium 通过检测 Minecraft 自有的 `VulkanDevice` 来选择后端，因此一个外部的 Vulkan 后端原本会被当作 OpenGL，Sodium 会发起 OpenGL 调用。LavaFlow 选中了基于核心 `vkCmdDrawIndexedIndirect` 的 indirect Vulkan 路径（无需任何设备扩展）。
 
