@@ -105,7 +105,7 @@ public final class LavaFlowFrameStats {
     private static final Map<String, Long> layoutTransitions = new ConcurrentHashMap<>();
     private static final Map<String, Long> layoutTransitionsAtReport = new ConcurrentHashMap<>();
     /** 布局转换表的上界，超过就整表重来（只为防止长局里无限增长）。 */
-    private static final int LAYOUT_TRANSITION_LIMIT = 512;
+    private static final int LAYOUT_TRANSITION_LIMIT = 256;
     private static long barriersAtReport;
     private static long copyBarriers;
     private static long copyBarriersAtReport;
@@ -186,7 +186,7 @@ public final class LavaFlowFrameStats {
     // other counter here does — and the lifetime totals stay readable by tests between reports.
     private static final Map<String, double[]> passGpuMillis = new HashMap<>();
     /** 通道 GPU 时间表的标签上界，防止长局里随标签变化无限增长。 */
-    private static final int PASS_GPU_LABEL_LIMIT = 128;
+    private static final int PASS_GPU_LABEL_LIMIT = 256;
     private static final Map<String, double[]> passGpuMillisAtReport = new HashMap<>();
     private static long timedPasses;
     private static long timedPassesAtReport;
