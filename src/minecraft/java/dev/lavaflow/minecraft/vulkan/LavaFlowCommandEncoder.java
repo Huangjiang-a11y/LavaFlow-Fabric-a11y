@@ -614,7 +614,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     /** 候选对诊断：同附件同区域、下一份无清屏时报一次"也许能合并"。只报告，不改行为。 */
     void noteMergeCandidate(boolean dynamic, long renderPass, long framebuffer,
                             int x, int y, int width, int height, String label, boolean hasClears) {
-        if (!PASS_MERGE || dynamic != lastMergeDynamic || renderPass != lastMergeRenderPass
+        if (!PASS_MERGE || !LavaFlowLog.VERBOSE || dynamic != lastMergeDynamic || renderPass != lastMergeRenderPass
                 || framebuffer != lastMergeFramebuffer || x != lastMergeX || y != lastMergeY
                 || width != lastMergeW || height != lastMergeH || hasClears
                 || label.equals(lastMergeLabel) || MERGEABLE.contains(label)) return;
