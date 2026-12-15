@@ -1080,7 +1080,9 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         if (descriptor.layout().subpasses().size() > 1) {
             if (MULTISUBPASS_SPLIT_REPORTED.compareAndSet(false, true)) {
                 System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
-                        "[split] 多子通道通道不拆，采样转换推迟到通道末尾: " + line);
+                        LavaFlowLog.t("[split] 多子通道通道不拆，采样转换推迟到通道末尾: ",
+                                "[split] multi-subpass pass not split; sampled transitions deferred to its end: ")
+                                + line);
             }
             for (LavaFlowGpuTexture texture : sampled) {
                 if (texture.effectiveLayout() != want) encoder.transitionTo(texture, want);

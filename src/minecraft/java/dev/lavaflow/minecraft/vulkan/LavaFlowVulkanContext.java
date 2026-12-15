@@ -548,7 +548,8 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
         int forced = forcedInstanceApiVersion();
         if (forced != 0) {
             System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
-                    "[vulkan] 实例 API 版本被 lavaflow.forceVulkanVersion 指定为 {0}.{1}",
+                    LavaFlowLog.t("[vulkan] 实例 API 版本被 lavaflow.forceVulkanVersion 指定为 {0}.{1}",
+                            "[vulkan] instance API version forced by lavaflow.forceVulkanVersion to {0}.{1}"),
                     forced >>> 22, (forced >>> 12) & 0x3FF);
             return forced;
         }
@@ -564,7 +565,8 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
         }
         int effective = Math.max(API_1_1, Math.min(loader, API_1_4));
         System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
-                "[vulkan] 实例 API 版本：loader 报 {0}.{1}.{2}，实际使用 {3}.{4}",
+                LavaFlowLog.t("[vulkan] 实例 API 版本：loader 报 {0}.{1}.{2}，实际使用 {3}.{4}",
+                        "[vulkan] instance API version: loader reports {0}.{1}.{2}, using {3}.{4}"),
                 loader >>> 22, (loader >>> 12) & 0x3FF, loader & 0xFFF,
                 effective >>> 22, (effective >>> 12) & 0x3FF);
         return effective;
@@ -586,14 +588,16 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
             if (major != 1) {
                 System.getLogger("LavaFlow").log(System.Logger.Level.WARNING,
-                        "lavaflow.forceVulkanVersion=" + raw + " 不支持（只认 1.x），已忽略");
+                        "lavaflow.forceVulkanVersion=" + raw
+                                + LavaFlowLog.t(" 不支持（只认 1.x），已忽略", " unsupported (1.x only), ignored"));
                 return 0;
             }
             int version = (1 << 22) | (minor << 12);
             return Math.max(API_1_1, Math.min(version, API_1_4));
         } catch (RuntimeException ignored) {
             System.getLogger("LavaFlow").log(System.Logger.Level.WARNING,
-                    "lavaflow.forceVulkanVersion=" + raw + " 无法解析（形如 1.2），已忽略");
+                    "lavaflow.forceVulkanVersion=" + raw
+                            + LavaFlowLog.t(" 无法解析（形如 1.2），已忽略", " could not be parsed (e.g. 1.2), ignored"));
             return 0;
         }
     }
@@ -770,7 +774,9 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             // CI 上的软件驱动能列出 sync2 扩展却拒绝启用对应特性，那一步失败会把设备整个建不起来。
             if (synchronization2) {
                 LOGGER.log(System.Logger.Level.WARNING,
-                        "启用 synchronization2 失败（{0}），关掉后重试", failure.getMessage());
+                        LavaFlowLog.t("启用 synchronization2 失败（{0}），关掉后重试",
+                                "enabling synchronization2 failed ({0}); retrying without it"),
+                        failure.getMessage());
                 synchronization2 = false;
                 try {
                     createDeviceOnce();
@@ -781,7 +787,9 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             }
             if (!dynamicRendering || forceLegacyRenderPass()) throw failure;
             LOGGER.log(System.Logger.Level.WARNING,
-                    "启用动态渲染失败（{0}），改走 legacy 渲染通道重试", failure.getMessage());
+                    LavaFlowLog.t("启用动态渲染失败（{0}），改走 legacy 渲染通道重试",
+                            "enabling dynamic rendering failed ({0}); retrying with the legacy render pass"),
+                    failure.getMessage());
             dynamicRendering = false;
             createDeviceOnce();
         }
@@ -1380,11 +1388,15 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             }
             if (initial != null) MemoryUtil.memFree(initial);
             System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
-                    "[cache] 管线缓存" + (initial == null ? "新建（这次启动会编译全部着色器）" : "已载入"));
+                    "[cache] " + LavaFlowLog.t("管线缓存", "pipeline cache")
+                            + (initial == null
+                                    ? LavaFlowLog.t("新建（这次启动会编译全部着色器）", "created (all shaders compile this run)")
+                                    : LavaFlowLog.t("已载入", "loaded")));
         } catch (Throwable failure) {
             pipelineCache = NULL;
             System.getLogger("LavaFlow").log(System.Logger.Level.WARNING,
-                    "[cache] 管线缓存不可用，退回每次编译：" + failure);
+                    "[cache] " + LavaFlowLog.t("管线缓存不可用，退回每次编译：",
+                            "pipeline cache unusable, compiling every time: ") + failure);
         }
     }
 
@@ -1403,12 +1415,14 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 data.get(out);
                 java.nio.file.Files.write(pipelineCacheFile, out);
                 System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
-                        "[cache] 管线缓存已存回磁盘：" + bytes + " 字节");
+                        "[cache] " + LavaFlowLog.t("管线缓存已存回磁盘：", "pipeline cache saved to disk: ")
+                                + bytes + LavaFlowLog.t(" 字节", " bytes"));
             } finally {
                 MemoryUtil.memFree(data);
             }
         } catch (Throwable failure) {
-            System.getLogger("LavaFlow").log(System.Logger.Level.WARNING, "[cache] 管线缓存存盘失败：" + failure);
+            System.getLogger("LavaFlow").log(System.Logger.Level.WARNING,
+                    "[cache] " + LavaFlowLog.t("管线缓存存盘失败：", "pipeline cache save failed: ") + failure);
         }
     }
 

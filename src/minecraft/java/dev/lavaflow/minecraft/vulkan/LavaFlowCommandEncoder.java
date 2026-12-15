@@ -575,7 +575,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 check(result, what);
                 return;
             }
-            LOGGER.log(System.Logger.Level.WARNING, what + " 已等超过 5 秒（GPU 可能被降频或卡住），继续等");
+            LOGGER.log(System.Logger.Level.WARNING, what
+                    + LavaFlowLog.t(" 已等超过 5 秒（GPU 可能被降频或卡住），继续等",
+                            " has waited over 5 s (GPU may be throttled or stuck); still waiting"));
         }
     }
 
@@ -622,7 +624,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             // "Close the existing render pass before creating a new one"，看不到通道名。
             IllegalStateException leak = new IllegalStateException("A render pass is already open: "
                     + (activeRenderPass == null ? "?" : activeRenderPass.passLabel()));
-            System.err.println("[lavaflow] 通道泄漏: 已开="
+            System.err.println("[lavaflow] " + LavaFlowLog.t("通道泄漏: 已开=", "render pass leak: open=")
                     + (activeRenderPass == null ? "?" : activeRenderPass.passLabel()));
             leak.printStackTrace();
             throw leak;
@@ -684,7 +686,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             LavaFlowFrameStats.mergeTaken();
             String pair = pendingLabel + " -> " + label;
             if (mergePairsLogged.add(pair)) {
-                System.err.println("[lavaflow:merge] " + pair + " 合上（同一份通道内续画）");
+                System.err.println("[lavaflow:merge] " + pair
+                        + LavaFlowLog.t(" 合上（同一份通道内续画）", " merged (continued inside the same pass)"));
             }
             return true;
         }
@@ -736,7 +739,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             } catch (Throwable failure) {
                 // 结束通道时抛出去，游戏侧那层包装就不会清自己的状态，下一次开通道就会报
                 // "Close the existing render pass" —— 真正的原因在这里，必须留痕。
-                System.err.println("[lavaflow] 结束通道失败: " + pass.passLabel());
+                System.err.println("[lavaflow] " + LavaFlowLog.t("结束通道失败: ", "ending the render pass failed: ")
+                        + pass.passLabel());
                 failure.printStackTrace();
                 if (failure instanceof RuntimeException runtime) throw runtime;
                 throw new IllegalStateException("结束通道失败: " + pass.passLabel(), failure);
@@ -1107,7 +1111,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 return;
             } catch (Throwable failure) {
                 sync2Failed = true;
-                System.err.println("[lavaflow] sync2 失败，退回 vkCmdPipelineBarrier: src=0x"
+                System.err.println("[lavaflow] " + LavaFlowLog.t("sync2 失败，退回 vkCmdPipelineBarrier: ",
+                        "sync2 failed, falling back to vkCmdPipelineBarrier: ") + "src=0x"
                         + Integer.toHexString(srcStage) + " dst=0x" + Integer.toHexString(dstStage)
                         + " mem=" + (memory == null ? 0 : memory.capacity())
                         + " buf=" + (buffers == null ? 0 : buffers.capacity())
@@ -1205,7 +1210,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             }
             if (!sync2Used) {
                 sync2Used = true;
-                System.err.println("[lavaflow] sync2 首次调用: src=0x" + Integer.toHexString(srcStage)
+                System.err.println("[lavaflow] " + LavaFlowLog.t("sync2 首次调用: ", "sync2 first use: ")
+                        + "src=0x" + Integer.toHexString(srcStage)
                         + " dst=0x" + Integer.toHexString(dstStage) + " core=" + context.synchronization2Core());
             }
             if (context.synchronization2Core()) org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(commandBuffer, dependency);
