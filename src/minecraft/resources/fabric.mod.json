@@ -27,9 +27,6 @@
     "minecraft": ">=26.4 <27.1",
     "java": ">=25"
   },
-  "recommends": {
-    "sodium": ">=0.9.4"
-  },
   "breaks": {
     "vitrail": "*",
     "iris": "*"
