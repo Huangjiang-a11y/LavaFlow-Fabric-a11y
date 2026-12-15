@@ -661,7 +661,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
      */
     void noteMergeCandidate(boolean dynamic, long renderPass, long framebuffer,
                             int x, int y, int width, int height, String label, boolean hasClears) {
-        if (dynamic != lastMergeDynamic || renderPass != lastMergeRenderPass
+        if (!LavaFlowLog.VERBOSE || dynamic != lastMergeDynamic || renderPass != lastMergeRenderPass
                 || framebuffer != lastMergeFramebuffer || x != lastMergeX || y != lastMergeY
                 || width != lastMergeW || height != lastMergeH || !lastMergeStored || hasClears
                 || label.equals(lastMergeLabel)
