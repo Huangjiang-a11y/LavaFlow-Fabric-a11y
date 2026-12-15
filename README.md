@@ -293,53 +293,15 @@ Sodium 0.9.4+ 通过 Blaze3D 渲染通道 API 发起地形绘制（`RenderPass.m
 
 ## 构建
 
-前置条件：
-
-- JDK 25
-- Vulkan 1.1 loader 与驱动
-- Gradle 9.5.1 或兼容版本
-
-Fabric Loom 会在首次构建时自动下载 Minecraft 26.3 客户端。
-
-构建并完整测试项目：
+前置条件：JDK 25、Vulkan 1.1 loader 与驱动、Gradle 9.7.1+。构建并完整测试：
 
 ```sh
 gradle --no-daemon clean check jar
 ```
 
-测试分布在两个源集，`check` 会同时运行两者：
+`src/test`（纯逻辑）与 `src/minecraft-test`（需 Blaze3D 类，挂在 `check` 上）由 `check` 一起跑；`gradle test` 不跑后者。要靠验证层输出下结论时加 `--no-build-cache --rerun-tasks`，否则增量/缓存命中时用例一个不跑、构建照样变绿。
 
-| 源集 | 任务 | 内容 |
-| --- | --- | --- |
-| `src/test` | `test` | 纯逻辑测试，不需要 Minecraft 类 |
-| `src/minecraft-test` | `minecraftTest` | 需要 Blaze3D / Minecraft 类的测试 |
-
-注意 `gradle test` **不会**运行 `minecraftTest`——后者挂在 `check` 上。只跑 `test` 会静默跳过覆盖 Vulkan 相关逻辑的那部分测试。
-
-还有两个会让诊断结论失真的 Gradle 行为：`test` / `minecraftTest` 命中增量或构建缓存时（`UP-TO-DATE`、
-`FROM-CACHE`）构建照样成功，而用例一个都没跑——所以任何靠 grep 验证层输出下结论的流程都必须带
-`--no-build-cache --rerun-tasks`。另外 `minecraftTest` 的输出（含验证层启用行与任何验证消息）在
-`build/test-results/minecraftTest/*.xml` 里，不在 gradle 控制台。
-
-其中 `LavaFlowVulkanContextTest` 不是纯逻辑用例：它会真的构造一次 Minecraft 侧上下文，把
-`createInstance → selectDevice → createDevice → createSurface` 整条路走一遍，并以 `lavaflow.baselineDevice`
-起（五项可选能力俱不可用，即移动端画像）。它需要显示服务器与可用 Vulkan 设备，无 `DISPLAY` 时**自行跳过**，
-本地可用 `xvfb-run -a gradle check` 跑。CI 会断言它确实执行了、而非被跳过——因为跳过同样让构建变绿。
-
-Fabric 模组产物输出至：
-
-```text
-build/libs/lavaflow-26.3-0.1.7-beta.jar
-```
-
-生成到 `lavaflow-version.txt` 的版本与提交会打进 JAR：设备启动时以一行 INFO 输出（`LavaFlow build <版本> (<提交>)`），并进入 `DeviceInfo` 的 `driverInfo`，因此崩溃报告的 “Graphics Drivers” 一行同样带提交。工作区有未提交改动时提交带 `-dirty` 后缀；环境无 `git` 时退化为 `unknown`。
-
-GitHub Actions 会对推送、拉取请求与手动触发运行构建，然后将 JAR 作为工作流产物发布。工作流执行
-`gradle --no-daemon clean check jar installDist`，然后**真跑一次渲染器**：在 lavapipe 上、开着验证层跑 600 帧。
-
-那一步断言的是"验证层确实应答了"（grep 到上面那条 INFO），而**不是**"退出码为 0"——见 smoke 一节，成功时渲染器
-什么都不打印。它需要安装三样东西：软件 Vulkan 驱动（`mesa-vulkan-drivers`）、**验证层本身**
-（`vulkan-validationlayers`）与虚拟显示（`xvfb`）。漏装验证层时渲染器仍会退出 0，步骤会按设计失败。
+产物输出至 `build/libs/lavaflow-26.3-0.1.0.jar`；提交打进 JAR，启动时 `[lavaflow:config] build ...` 可见。Actions 会在 lavapipe 上开着验证层真跑 600 帧，断言“验证层确实应答”而非退出码。
 
 ## smoke 渲染器
 
@@ -416,124 +378,9 @@ rendering、push descriptors、multi-draw indirect、非 solid fill mode、顶�
 
 ### 资源 churn 的实测基线（`lavaflow.frameStats`）
 
-`-Dlavaflow.frameStats=true` 会让 `FrameStatsMixin` 周期输出一行计数器，用来看"有没有东西在每帧被创建/退役"——
-比只看帧率更能定位问题。字段：`frames`、`fps_median`、`frame_ms`（median/mean/p99/min）、`gpu_ms`、
-`sets_per_frame`、`hit_rate`、`invalidations_per_frame`、`barriers_per_frame`、`submits_per_frame`、
-`binds_per_frame`、`rebind_ratio`、`bind_records_per_frame`、`vertex_binds_per_frame`、`pushes_per_frame`、
-`vertex_bind_calls_per_frame`、`vertex_rebind_ratio`、
-`uniform_changes_per_frame`、`retired_buffer`、`retired_view`、`retired_sampler`、`retired_texture`、
-`partial_clears`、`pass_splits_per_frame`、`top_retired_view`。
+`-Dlavaflow.frameStats=true` 每周期汇总一行计数器，用来看“有没有东西在每帧被创建/退役”。**描述前端行为的计数器只加不减，真录进命令缓冲的才允许变小**；`gpu_ms` 是唯一来自 GPU 的数字，是判断“还有没有优化空间”的尺子（设备不能计时时是 `-`，不要读成 0）。`pass_splits_per_frame` 只在“通道已开、又绑了张没采样过的纹理”时涨，在 tiled GPU 上它是最贵的东西且此前不可见。
 
-计数器分两类，改动时别弄混：**描述前端行为的一律只加不减**（`binds_per_frame`、`rebind_ratio`、
-`uniform_changes_per_frame`、`vertex_bind_calls_per_frame`、`vertex_rebind_ratio`——藏掉重复调用等于把温度计
-砸了），**只有真录进命令缓冲的才允许变小**（`bind_records_per_frame`、`vertex_binds_per_frame`、
-`pushes_per_frame`）。
-
-`gpu_ms` 是唯一来自 GPU 一侧的数字，其余全是 CPU 录命令的次数。**这是判断"还有没有优化空间"的那把尺子**：
-帧的长度由较慢的一侧决定，所以"每帧少录了 N 条命令"在没有 `gpu_ms` 时只是关于帧的一半的陈述——一份
-全绿的 CPU 报告可以与纹丝不动的帧率共存。它由每个提交槽位两端的时间戳查询得到（帧真正结束后才回读，
-因此报的是一帧已完成的 GPU 时间）。设备若不能计时（图形队列不报告 timestamp 位数），报告里该字段是
-`-`，同时日志会有一条 INFO 说明——**不要**把缺失读成 0。
-
-`pass_splits_per_frame` 是"渲染通道被拆开重开"的次数：通道中途为采样纹理做布局转换时不得不拆（屏障不能
-录在通道内）。一趟通道的第一个 draw **不该**拆——`ensureBegun()` 在 begin 之前就把采样纹理转换好了，
-所以这个数只在"通道已开、又绑了一张没采样过的纹理"时才涨。在 tiled GPU 上一次拆开是一次 tile 回写加重载，
-它是这个后端为少量 draw 能录的最贵的东西，而在此之前它是不可见的。
-
-`top_retired_view` 在条目多于展示数时会附上 `(distinct=N)`，因为这里常见的分布是**平的**（每份资源各退役
-一次），只列前几名几乎说不出信息量——见下文第二轮实测。
-
-`retired_texture` 要和 `retired_view` 一起看才能分辨"纹理本身在换"和"只有 view 在换"。`partial_clears`
-是 `clearColorAndDepthTextures` 的调用次数——那是 LavaFlow 自己唯一会制造 view churn 的地方（每次调用
-造两个 view 并立刻销毁），所以它是"这些 churn 是不是我们自己造成的"这个问题的分子。
-
-`top_retired_view` 曾经**每一份报告都是 `-`**：退役计数在涨（加载期约 21~29 张 view/帧），而 label 表
-始终为空。两层原因，都修了：
-
-1. label 为 null 时 `viewRetired` 直接不记账，于是它在最需要它的场景里静默失效。现在纹理通过
-   `identity()` 自报家门：有 label 用 label，没有则退化成
-   `[unlabeled 1024x512 RGBA8_UNORM mips=1 layers=1 usage=0x4]`。
-2. 更深的一层：**那批纹理本来就没有 label**。前端 `FrontendGpuDevice.createTexture(Supplier<String>, …)`
-   只在 `isDebuggingEnabled()` 为真时才去解析 label 供应器，否则直接传 null；而这个开关转发给 backend，
-   也就是 LavaFlow 的 `LavaFlowDevice.isDebuggingEnabled()`——它当时硬编码返回 false，于是经由前端创建的
-   **每一张**纹理都成了匿名对象。现在它跟随 `lavaflow.frameStats`（唯一会读这些名字的诊断）打开，正常
-   运行的代价不变。
-
-Mali-G76 设备实测（渲染距离 2 区块，故 165~185 fps 不代表正常视距）：
-
-| 场景 | `retired_buffer` /帧 | `retired_view` /帧 | 解读 |
-| --- | --- | --- | --- |
-| 启动 / 资源加载 | ~0.2 | **~24.8** | `invalidations_per_frame ≈ 24.85`：一次性资源加载摊在几秒里，不是每帧泄漏（身份已实测，见下） |
-| 稳态主菜单 | **~12.2** | 0.00 | `invalidations_per_frame = 0.00`——完全不碰 descriptor 缓存；菜单受 60fps 限制，没有可见代价 |
-| 世界内 | ~0.0~0.5 | **0.00** | 不存在持续 churn（`barriers` ≈ 17.5/帧） |
-
-结论：**不要**为菜单那 12 个短命 buffer 做 buffer 回收——它不碰 descriptor 缓存，也换不到可观察的帧率。
-
-同一台设备 2026-10-02 又一次运行（bundle `df99b43`，视距 2→10）复现了上表：加载期
-`retired_view=21.18`/帧 配 `invalidations_per_frame=21.26`（同一现象，量级一致），而世界内从 frames≈2757
-起 `sets_per_frame=0.0`、`hit_rate=1.000`、`invalidations_per_frame=0.00` 一路保持到 10585 帧。也就是说
-descriptor 侧的稳态 churn 已经不存在，剩下的全在加载期。
-
-#### 加载期那批 churn 是什么（2026-10-02 实测）
-
-上表"启动 / 资源加载"那行的"一次性资源加载摊在几秒里"当时是**推断**——因为身份那一栏一直是 `-`。补上
-`retired_texture`、`partial_clears` 与兜底身份后，同一台设备（bundle `3fcb594`）的报告第一次答出了身份：
-
-```text
-frames=111 ... sets_per_frame=29.6 hit_rate=0.062 invalidations_per_frame=29.11
-  binds_per_frame=2.7 pushes_per_frame=31.6 retired_buffer=0.21
-  retired_view=29.01 retired_texture=29.01 partial_clears=0.0
-  top_retired_view=[unlabeled 16x16 RGBA8_UNORM mips=1 layers=1 usage=0x5]=2266,
-                   [unlabeled 8x8 RGBA8_UNORM mips=1 layers=1 usage=0x5]=154,
-                   [unlabeled 32x32 RGBA8_UNORM mips=1 layers=1 usage=0x5]=153
-```
-
-- `retired_texture` 与 `retired_view` **逐位相等**：每张纹理恰好一个 view，两者同生共死——不是"只有 view
-  在换"。
-- `partial_clears=0.0`：`clearColorAndDepthTextures` 一次都没被调，**这批 churn 与 LavaFlow 无关**（这正是
-  那个计数器存在的意义——用数字排除，而不是通读调用图）。
-- `usage=0x5`（`COPY_DST|TEXTURE_BINDING`）、`RGBA8_UNORM`、`mips=1`、`layers=1`、尺寸取自源 PNG：这一组
-  参数与 `ReloadableTexture.doLoad` 的字节码**逐项吻合**（`iconst_5`、`RGBA8_UNORM`、
-  `NativeImage.getWidth/getHeight`、`iconst_1`、`iconst_1`），而该方法正是**先 `close()` 旧的再建新的**，
-  即测到的"先退役再新建"。`SpriteContents$AnimatedTexture` 在同一位置传 `layers = byMipLevel.length`
-  （16×16 会是 5），被 `layers=1` 排除；`FontTexture` 与 `PalettedTextureManager$AtlasTexture` 则分别是
-  256×256 与 512×512，尺寸对不上。
-- 16×16 占 top-3 的绝大多数，正是方块/物品 PNG 的标准尺寸；整个加载窗口约 3200 张，对应"每份纹理资源
-  一张"，而资源加载被摊到各帧上，于是表现为 ~29 张/帧而非瞬时一批。
-
-结论：加载期的 view 与 descriptor churn 是 **Minecraft 重载纹理资源**造成的，随加载结束归零（后续每份
-报告都是 `retired_view=0.00`、`retired_texture=0.00`），既不是泄漏，也不该由 LavaFlow 回收。注意
-`top_retired_view` 一次只列前 3 名，top-3 之外还有约 20% 未列出。
-
-#### 按名字确认（2026-10-02 第二轮，bundle `7f1f48a`）
-
-label 修复上线后，同一台设备的加载期身份从"形状"变成了真实资源名：
-
-```text
-frames=132 ... retired_view=24.39 retired_texture=24.39 partial_clears=0.0
-top_retired_view=minecraft:missingno=12, minecraft:item/cave_spider_spawn_egg=1,
-                 minecraft:block/sniffer_egg_very_cracked_bottom=1
-```
-
-逐张 PNG 的资源名（`block/…`、`item/…`），绝大多数恰好 1 次——与上一轮"字节码逐项吻合
-`ReloadableTexture.doLoad`"一致，归属由推断变成点名。`minecraft:missingno`（缺失贴图占位）是唯一出现
-多次的身份（12 次）。这一轮也暴露了呈现问题：整个区间约 3200 次退役而 top-3 只列出 14 个，因为分布是平的；
-`(distinct=N)` 就是为此加的——"2589 个不同身份、各一次"一句话说清"每份资源一张"，top-3 的计数说不清。
-
-#### `partial_clears` 抓到了我们自己路径上的一个来源
-
-同一轮里 `partial_clears` 第一次非零，出现在打开物品栏前后（frames 9629~10663）：
-
-```text
-frames=10110 ... retired_view=2.00 invalidations_per_frame=0.00 partial_clears=1.0
-top_retired_view=UI items atlas=481, UI items atlas depth=481
-```
-
-`partial_clears × 2 == retired_view` 逐位成立，身份是 `UI items atlas` / `UI items atlas depth`：物品栏的
-`GuiItemAtlas` 每次重建都清一次 color+depth，而 `clearColorAndDepthTextures` 每次调用正是造两个临时 view
-（`finally` 里销毁）——所以这两个 view 是**我们自己**造的，不是 Minecraft 的。代价有限：`invalidations_per_frame
-= 0.00`（完全不碰 descriptor 缓存），速率 ≤1 次清屏/帧，只在图集重建时发生。这一条同样是"用数字说清"而不是
-"读调用图猜"。
+Mali-G76 实测：加载期 `retired_view≈24.8/帧` 随加载结束归零（Minecraft 重载纹理资源，已按资源名确认：逐张 PNG 各一次），世界内 `invalidations=0.00`、descriptor 稳态 churn 不存在。唯一一次抓到 LavaFlow 自己制造的 churn 是打开物品栏时 `clearColorAndDepthTextures` 造的两个临时 view（`UI items atlas`），代价有限。
 
 ## 在 Fabric 上安装
 
