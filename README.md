@@ -186,48 +186,15 @@ Sodium 通过检测 Minecraft 自有的 `VulkanDevice` 来选择后端，因此�
 
 ## 构建
 
-前置条件：
-
-- JDK 25
-- Vulkan 1.1 loader 与驱动
-- Gradle 9.5.1 或兼容版本
-
-Fabric Loom 会在首次构建时自动下载 Minecraft 26.2 客户端。
-
-构建并完整测试项目：
+前置条件：JDK 25、Vulkan 1.1 loader 与驱动、Gradle 9.5.1+。构建并完整测试：
 
 ```sh
 gradle --no-daemon clean check jar installDist
 ```
 
-测试分布在两个源集，`check` 会同时运行两者：
+`src/test`（纯逻辑）与 `src/minecraft-test`（需 Blaze3D 类，挂在 `check` 上；`gradle test` 不跑后者）由 `check` 一起跑；产物在 `build/libs/lavaflow-26.2-0.1.0.jar`。
 
-| 源集 | 任务 | 内容 |
-| --- | --- | --- |
-| `src/test` | `test` | 纯逻辑测试，不需要 Minecraft 类 |
-| `src/minecraft-test` | `minecraftTest` | 需要 Blaze3D / Minecraft 类的测试 |
-
-注意 `gradle test` **不会**运行 `minecraftTest`——后者挂在 `check` 上。只跑 `test` 会静默跳过覆盖 Vulkan 相关逻辑的那部分测试。
-
-其中 `LavaFlowVulkanContextTest` 不是纯逻辑用例：它会真的建一个窗口并构造一次 Minecraft 侧上下文，把
-`createInstance → createSurface → selectDevice → createDevice` 整条路走一遍，并以 `lavaflow.baselineDevice`
-起（五项可选能力俱不可用，即移动端画像）。它需要显示服务器与可用 Vulkan 设备，无 `DISPLAY` 时**自行跳过**，
-本地可用 `xvfb-run -a gradle check` 跑。CI 会断言它确实执行了、而非被跳过——因为跳过同样让构建变绿。
-
-Fabric 模组产物输出至：
-
-```text
-build/libs/lavaflow-26.2-0.1.7-beta.jar
-```
-
-生成到 `lavaflow-version.txt` 的版本与提交会打进 JAR：设备启动时以一行 INFO 输出（`LavaFlow build <版本> (<提交>)`），并进入 `DeviceInfo` 的 `driverInfo`，因此崩溃报告的 “Graphics Drivers” 一行同样带提交。工作区有未提交改动时提交带 `-dirty` 后缀；环境无 `git` 时退化为 `unknown`。
-
-GitHub Actions 会对推送、拉取请求与手动触发运行相同的构建，然后将 JAR 作为工作流产物发布。工作流执行
-`gradle --no-daemon clean check jar installDist`，然后**真跑一次渲染器**：在 lavapipe 上、开着验证层跑 600 帧。
-
-那一步断言的是"验证层确实应答了"（grep 到下面那条 INFO），而**不是**"退出码为 0"——见 smoke 一节，成功时渲染器
-什么都不打印。它需要安装三样东西：软件 Vulkan 驱动（`mesa-vulkan-drivers`）、**验证层本身**
-（`vulkan-validationlayers`）与虚拟显示（`xvfb`）。漏装验证层时渲染器仍会退出 0，步骤会按设计失败。
+CI 会在 lavapipe 上开着验证层真跑渲染器 600 帧，断言“验证层确实应答”（需要 `mesa-vulkan-drivers`、`vulkan-validationlayers` 与 `xvfb`），不是退出码为 0。
 
 ## smoke 渲染器
 
