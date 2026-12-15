@@ -86,13 +86,13 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
             maxTex = physMaxTex > 0 ? Math.min(forcedTex, physMaxTex) : forcedTex;
             if (maxTex != forcedTex) {
                 LOGGER.log(System.Logger.Level.WARNING, "lavaflow.forceMaxTextureSize=" + forcedTex
-                        + " 超过设备上限，已夹到 " + maxTex);
+                        + LavaFlowLog.t(" 超过设备上限，已夹到 ", " exceeds the device limit, clamped to ") + maxTex);
             }
         } else {
             maxTex = physMaxTex >= 4096 ? physMaxTex : 4096;
         }
         LOGGER.log(System.Logger.Level.INFO, "LavaFlow maxTextureSize=" + maxTex
-                + (forcedTex > 0 ? "（强制指定）" : "")
+                + (forcedTex > 0 ? LavaFlowLog.t("（强制指定）", " (forced)") : "")
                 + "; device raw limits.maxImageDimension2D=" + physMaxTex);
         DeviceLimits blazeLimits = new DeviceLimits(maxAnisotropy, (int)limits.minUniformBufferOffsetAlignment(),
                 maxTex, maxMemoryAllocationSize, maxInterleavedDraws,
@@ -152,7 +152,7 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
                 Set.copyOf(backendExtensions),
                 new HintsAndWorkarounds(writeToBufferIsSlow, false), type);
         LOGGER.log(System.Logger.Level.INFO, "LavaFlow hints: writeToBufferIsSlow=" + writeToBufferIsSlow
-                + " (快路已开；退回旧路 -Dlavaflow.forceCpuStagingBuffer=true), anisotropyHasKnownIssues=false");
+                + ", anisotropyHasKnownIssues=false");
         commandEncoder = new LavaFlowCommandEncoder(this);
     }
 

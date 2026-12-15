@@ -459,7 +459,8 @@ final class LavaFlowRenderPipeline implements CompiledRenderPipeline, AutoClosea
             long pipelineNanos = System.nanoTime() - pipelineStarted;
             if (pipelineNanos >= 50_000_000L) {
                 System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
-                        String.format("[pipe] 编译耗时 %.0fms（26.2 的创建点没有管线名）", pipelineNanos / 1e6));
+                        String.format(LavaFlowLog.t("[pipe] 编译耗时 %.0fms（26.2 的创建点没有管线名）",
+                                "[pipe] compile took %.0fms (26.2's creation point has no pipeline name)"), pipelineNanos / 1e6));
             }
             return out.get(0);
         }
