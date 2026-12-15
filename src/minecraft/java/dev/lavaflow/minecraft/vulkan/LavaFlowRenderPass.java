@@ -59,7 +59,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     private static final int INDEXED_INFO_VERTEX_OFFSET = VkMultiDrawIndexedInfoEXT.VERTEXOFFSET / Integer.BYTES;
     /**
      * 把 multiDrawIndexed 收到的一批记录包成一条 {@code vkCmdDrawIndexedIndirect}。默认关，用
-     * {@code -Dlavaflow.packMultiDraw=true} 打开，且只在设备启用了 multiDrawIndirect 时才会走
+     * -Dlavaflow.packMultiDraw=false 关掉做 A/B，true 强制开；且只在设备启用了 multiDrawIndirect 时才会走
      * （Mali-G76 报 false，所以那条路在它上面永远不生效——不要拿这台机器验证它）。
      *
      * <p>这台设备的驱动对一次 {@code vkCmdDrawIndexed} 收固定开销：同一份 Vulkan 基准里 draw_tiny 28.0 µs、
