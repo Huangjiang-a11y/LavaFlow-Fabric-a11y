@@ -88,12 +88,28 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
         // constrains how many draws one call may carry.
         int maxInterleavedDraws = Integer.MAX_VALUE;
         int physMaxTex = limits.maxImageDimension2D();
-        // Trust the hardware-reported maxImageDimension2D when it is at least 8192. On modern
+        // Trust the hardware-reported maxImageDimension2D when it is at least 4096. On modern
         // desktop GPUs (GTX 1080 Ti / RTX 4090 etc.) that value is 16384; clamping to 8192 here
-        // would waste VRAM headroom. Fall back to 8192 only when the driver reports something
-        // smaller (the Mali-G76 bug returns 0 here).
-        int maxTex = physMaxTex >= 8192 ? physMaxTex : 8192;
-        LOGGER.log(System.Logger.Level.INFO, "LavaFlow maxTextureSize=" + maxTex + "; device raw limits.maxImageDimension2D=" + physMaxTex);
+        // would waste VRAM headroom. Fall back to 4096 only when the driver reports something
+        // smaller (the Mali-G76 bug returns 0 here) — 4096 is the lowest value that still covers
+        // every vanilla texture, so the fallback costs less memory if the report was wrong.
+        //
+        // -Dlavaflow.forceMaxTextureSize=N 直接指定，绕过驱动自报（N 仍会被设备上限夹住：
+        // 强制超过驱动能力只会在分配时失败）。
+        int forcedTex = Integer.getInteger("lavaflow.forceMaxTextureSize", 0);
+        int maxTex;
+        if (forcedTex > 0) {
+            maxTex = physMaxTex > 0 ? Math.min(forcedTex, physMaxTex) : forcedTex;
+            if (maxTex != forcedTex) {
+                LOGGER.log(System.Logger.Level.WARNING, "lavaflow.forceMaxTextureSize=" + forcedTex
+                        + " 超过设备上限，已夹到 " + maxTex);
+            }
+        } else {
+            maxTex = physMaxTex >= 4096 ? physMaxTex : 4096;
+        }
+        LOGGER.log(System.Logger.Level.INFO, "LavaFlow maxTextureSize=" + maxTex
+                + (forcedTex > 0 ? "（强制指定）" : "")
+                + "; device raw limits.maxImageDimension2D=" + physMaxTex);
         // Native multi-draw indirect is bounded by the device limit. When the device lacks the
         // feature the batch is split into single indirect draws (see LavaFlowRenderPass), so nothing
         // bounds the count in that case -- the same reasoning as maxInterleavedDraws above.

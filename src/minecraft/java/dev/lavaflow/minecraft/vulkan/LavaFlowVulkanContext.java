@@ -545,6 +545,13 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
      * 不把探测推向没走过的分支。
      */
     private static int probeInstanceApiVersion() {
+        int forced = forcedInstanceApiVersion();
+        if (forced != 0) {
+            System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
+                    "[vulkan] 实例 API 版本被 lavaflow.forceVulkanVersion 指定为 {0}.{1}",
+                    forced >>> 22, (forced >>> 12) & 0x3FF);
+            return forced;
+        }
         int loader = VK_API_VERSION_1_1;
         try (MemoryStack stack = stackPush()) {
             IntBuffer version = stack.mallocInt(1);
@@ -561,6 +568,34 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 loader >>> 22, (loader >>> 12) & 0x3FF, loader & 0xFFF,
                 effective >>> 22, (effective >>> 12) & 0x3FF);
         return effective;
+    }
+
+    /**
+     * {@code -Dlavaflow.forceVulkanVersion=1.2} 强制实例声明的 API 版本，绕过 loader 探测。
+     *
+     * <p>用处是复现/规避驱动差异：实例声明的版本决定驱动填哪一档特性结构体，1.1 时问 1.3
+     * 特性只会拿回全 false。接受 {@code 1.1}～{@code 1.4}（{@code 1.2.0} 这种带补丁号的也行），
+     * 超出区间会夹住并打一行日志；取值无法解析时忽略，退回探测。
+     */
+    private static int forcedInstanceApiVersion() {
+        String raw = System.getProperty("lavaflow.forceVulkanVersion", "").trim();
+        if (raw.isEmpty()) return 0;
+        try {
+            String[] parts = raw.split("\\.");
+            int major = Integer.parseInt(parts[0]);
+            int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
+            if (major != 1) {
+                System.getLogger("LavaFlow").log(System.Logger.Level.WARNING,
+                        "lavaflow.forceVulkanVersion=" + raw + " 不支持（只认 1.x），已忽略");
+                return 0;
+            }
+            int version = (1 << 22) | (minor << 12);
+            return Math.max(API_1_1, Math.min(version, API_1_4));
+        } catch (RuntimeException ignored) {
+            System.getLogger("LavaFlow").log(System.Logger.Level.WARNING,
+                    "lavaflow.forceVulkanVersion=" + raw + " 无法解析（形如 1.2），已忽略");
+            return 0;
+        }
     }
 
     /**
