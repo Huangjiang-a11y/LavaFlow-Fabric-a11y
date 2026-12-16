@@ -55,6 +55,14 @@ public final class LavaFlowFrameStats {
     private static final StringBuilder framePassSequence = new StringBuilder(256);
     private static final Map<String, Long> passSequences = new ConcurrentHashMap<>();
     private static final Map<String, Long> passSequencesAtReport = new ConcurrentHashMap<>();
+    /**
+     * 三张按标签累计的诊断表（{@code layoutTransitions}、{@code passSequences}、
+     * {@code passGpuMillis}）的统一上界。它们都拿字符串标签当键，标签会随资源包、图集、UI
+     * 状态不断出现新值，所以都得上界；三张表用同一个数，是因为它们回答的是同一类问题，
+     * 没有理由分三个数值。{@code -Dlavaflow.statsTableLimit=N} 可改，缺省 256。
+     *
+     * <p>夹在 8～65536：太小会把长尾真的丢掉（那还不如不统计），太大就失去了防增长的意义。
+     */
 
     private static final long[] intervals = new long[WINDOW];
     private static int count;
@@ -104,8 +112,7 @@ public final class LavaFlowFrameStats {
     // 数不到"多在哪"。键是 "纹理标签 from->to"，报告里给增量最大的几条。
     private static final Map<String, Long> layoutTransitions = new ConcurrentHashMap<>();
     private static final Map<String, Long> layoutTransitionsAtReport = new ConcurrentHashMap<>();
-    /** 布局转换表的上界，超过就整表重来（只为防止长局里无限增长）。 */
-    private static final int LAYOUT_TRANSITION_LIMIT = 256;
+
     private static long barriersAtReport;
     private static long copyBarriers;
     private static long copyBarriersAtReport;
@@ -185,8 +192,7 @@ public final class LavaFlowFrameStats {
     // subtracts the baseline taken at its previous run, so one line describes one window the same way every
     // other counter here does — and the lifetime totals stay readable by tests between reports.
     private static final Map<String, double[]> passGpuMillis = new HashMap<>();
-    /** 通道 GPU 时间表的标签上界，防止长局里随标签变化无限增长。 */
-    private static final int PASS_GPU_LABEL_LIMIT = 256;
+
     private static final Map<String, double[]> passGpuMillisAtReport = new HashMap<>();
     private static long timedPasses;
     private static long timedPassesAtReport;
@@ -523,10 +529,11 @@ public final class LavaFlowFrameStats {
     public static void passGpuCompleted(String label, double millis) {
         if (!ENABLED) return;
         // 与 passSequences 同样封顶：标签表只统计本窗口出现过的通道，未封顶时会随资源包/图集
-        // 变动一直攒（键是通道标签字符串，永不清空）。满了就整表清一次，下一窗口重建。
-        if (passGpuMillis.size() >= PASS_GPU_LABEL_LIMIT && !passGpuMillis.containsKey(label)) {
-            passGpuMillis.clear();
-            passGpuMillisAtReport.clear();
+        // 变动一直攒（键是通道标签字符串，永不清空）。满表时丢一半、留样本数最多的那半——
+        // 整表清空会把这一窗口还在用的通道一并丢掉，报告里就只剩一行空表。
+        if (passGpuMillis.size() >= TABLE_LIMIT && !passGpuMillis.containsKey(label)) {
+            keepLargestHalf(passGpuMillis, slot -> slot[1]);
+            passGpuMillisAtReport.keySet().retainAll(passGpuMillis.keySet());
         }
         double[] total = passGpuMillis.computeIfAbsent(label, key -> new double[2]);
         total[0] += millis;
@@ -681,11 +688,14 @@ public final class LavaFlowFrameStats {
         if (framePassSequence.length() > 0) {
             String seq = framePassSequence.toString();
             if (seq.length() > 512) seq = seq.substring(0, 512) + "…";
-            // 序列的种类理论上有限，但 UI 开关、动态通道顺序能让组合慢慢变多。给个上限：
-            // 超过之后只继续累加已知序列，不再收新键，免得长时间运行把这张表撑大。
-            if (passSequences.size() < 256 || passSequences.containsKey(seq)) {
-                passSequences.merge(seq, 1L, Long::sum);
+            // 序列的种类理论上有限，但 UI 开关、动态通道顺序能让组合慢慢变多。给个上限，
+            // 满表时丢一半、留次数最多的那半：只拒收新键会让表永久停在旧组合上，
+            // 后来真正在跑的新序列反而永远进不来。
+            if (passSequences.size() >= TABLE_LIMIT && !passSequences.containsKey(seq)) {
+                keepLargestHalf(passSequences, Long::doubleValue);
+                passSequencesAtReport.keySet().retainAll(passSequences.keySet());
             }
+            passSequences.merge(seq, 1L, Long::sum);
             framePassSequence.setLength(0);
         }
         long now = System.nanoTime();
@@ -745,14 +755,14 @@ public final class LavaFlowFrameStats {
         descriptorHitsAtReport = descriptorHits;
         descriptorInvalidationsAtReport = descriptorInvalidations;
         barriersAtReport = barriers;
+        // 键是 "纹理标签 旧->新"，长局里纹理标签会不断出现新值，这张表必须封顶。
+        // 满表时丢一半、留次数最多的那半（整表清空会让当窗口的增量全丢）；
+        // 顺序很重要：先收缩再取基线，否则被丢掉的键在基线里留着，下一窗口会算出负增量。
+        if (layoutTransitions.size() > TABLE_LIMIT) {
+            keepLargestHalf(layoutTransitions, Long::doubleValue);
+        }
         layoutTransitionsAtReport.clear();
         layoutTransitionsAtReport.putAll(layoutTransitions);
-        // 键是 "纹理标签 旧->新"，长局里纹理标签会不断出现新值，这两张表没有上界；
-        // 超过上限就整表丢弃重来——它只是诊断用的增量统计，丢一轮不影响任何渲染行为。
-        if (layoutTransitions.size() > LAYOUT_TRANSITION_LIMIT) {
-            layoutTransitions.clear();
-            layoutTransitionsAtReport.clear();
-        }
         copyBarriersAtReport = copyBarriers;
         imageBarriersAtReport = imageBarriers;
         bufferBarriersAtReport = bufferBarriers;
@@ -1084,5 +1094,41 @@ public final class LavaFlowFrameStats {
     private static double windowAverage(Map.Entry<String, double[]> entry) {
         double samples = windowSamples(entry);
         return samples <= 0 ? 0 : windowSum(entry) / samples;
+    }
+
+    /**
+     * 把表收缩到上界的一半：按 {@code weight} 从大到小保留前一半，其余丢弃。
+     *
+     * <p>为什么是"丢一半"而不是清空：这三张表统计的是还在跑的通道/序列/转换，整表清空会让
+     * 紧接着的那份报告直接变成空表，看不到问题；而只留最大的那半，留下的正是还在用的。
+     * 被丢掉的键在基线表里也要一并移除（调用点各自处理），否则会算出负增量。
+     */
+    private static <V> void keepLargestHalf(Map<String, V> table,
+                                            java.util.function.ToDoubleFunction<V> weight) {
+        int target = Math.max(1, TABLE_LIMIT / 2);
+        if (table.size() <= target) return;
+        List<Map.Entry<String, V>> entries = new ArrayList<>(table.entrySet());
+        entries.sort((a, b) -> Double.compare(weight.applyAsDouble(b.getValue()),
+                weight.applyAsDouble(a.getValue())));
+        java.util.Set<String> keep = new java.util.HashSet<>(target * 2);
+        for (int i = 0; i < target && i < entries.size(); i++) keep.add(entries.get(i).getKey());
+        table.keySet().retainAll(keep);
+    }
+
+    /** 三张诊断表的统一上界，见上方 {@link #TABLE_LIMIT} 的说明。 */
+    static final int TABLE_LIMIT = tableLimit();
+
+    /** 读 {@code lavaflow.statsTableLimit}；非正整数按缺省 256 并警告，超范围夹住。 */
+    private static int tableLimit() {
+        String raw = System.getProperty("lavaflow.statsTableLimit");
+        if (raw == null || raw.isBlank()) return 256;
+        try {
+            int value = Integer.parseInt(raw.trim());
+            if (value > 0) return Math.min(Math.max(value, 8), 65536);
+        } catch (NumberFormatException ignored) {
+            // 落到下面的警告；不抛，诊断参数不该让游戏起不来
+        }
+        LavaFlowLog.warn("stats", "lavaflow.statsTableLimit=\"" + raw + "\" 不是正整数，按 256 处理");
+        return 256;
     }
 }
