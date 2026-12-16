@@ -152,6 +152,11 @@ public final class LavaFlowLog {
             line.append(flag[2]).append('(').append(flag[0]).append(')');
         }
         if (on == 0) line.append("全部默认（诊断关闭，只打五秒汇总与警告）");
+        String tableLimit = System.getProperty("lavaflow.statsTableLimit");
+        if (tableLimit != null) {
+            line.append("；诊断表上界(statsTableLimit)=").append(tableLimit.trim())
+                    .append(" 条，满表丢一半、留最大的那半");
+        }
         LOGGER.log(System.Logger.Level.INFO, line.toString());
     }
 
