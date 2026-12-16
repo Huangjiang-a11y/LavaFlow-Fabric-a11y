@@ -243,6 +243,10 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     // 通道的颜色附件数与管线声明的数量不一致这件事只说一次：真出问题时驱动可能把进程带走，
     // 每个 draw 一行也没机会落盘。
     private boolean colorTargetMismatchReported;
+    /** 多子通道通道落到动态渲染上的告警只说一次。 */
+    private static boolean dynamicSubpassReported;
+    /** 多子通道通道因附件缺视图退回单子通道的告警只说一次。 */
+    private static boolean noViewWarned;
     /** 管线绑定诊断：每条管线名只打一次。 */
     private static final java.util.Set<String> BIND_REPORTED =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -389,7 +393,11 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         depthView = depth == null ? null : view(depth.textureView());
         hasClears = clearAny;
 
-        if (context.dynamicRendering()) {
+        // 动态渲染没有子通道的概念：vkCmdNextSubpass 在没有 render pass 时是非法调用，
+        // 多子通道通道（OIT 五个子通道）放进去只会整个散掉——所有子通道塌成一个，
+        // 前端按子通道绑的管线变体和输入附件全部错位。所以这类通道一律走 legacy。
+        boolean multiSubpass = descriptor.layout().subpasses().size() > 1;
+        if (context.dynamicRendering() && !multiSubpass) {
             renderPass = 0;
         } else {
             if (colorFormats == null || colorFormats.length != colorSlots) {
@@ -418,6 +426,13 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             // 否则单子通道的通道也会顶着 OIT 的管线名和几十笔计数上报。放在分支之外，
             // 走 layout 路径（多子通道）与走老路径都得清。
             subpassDraws = null;
+            if (descriptor.layout().subpasses().size() > 1 && !attachmentsHaveViews() && !noViewWarned) {
+                // 多子通道通道的附件必须都有视图，否则只能退回单子通道通道：前端按子通道绑的
+                // 管线与输入附件会全部错位，画面上是随机的东西。不留一句证词，事后只能靠猜。
+                noViewWarned = true;
+                LavaFlowLog.warn("pass", "多子通道通道有附件缺视图，退回单子通道；通道 \""
+                        + passLabel() + "\" 子通道数=" + descriptor.layout().subpasses().size());
+            }
             if ((descriptor.layout().subpasses().size() > 1 || hasTransientAttachment()) && attachmentsHaveViews()) {
                 layoutRenderPass(depthLoadOp);
             } else {
@@ -605,7 +620,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         // would put pipeline work between the tile load and the tile store this is meant to measure.
         timedPass = encoder.beginTimedPass(this::passLabel);
         try (MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
-            if (context.dynamicRendering()) beginDynamic(stack, false);
+            if (context.dynamicRendering() && renderPass == 0) beginDynamic(stack, false);
             else beginLegacy(stack, false);
             applyViewport(stack);
             setScissor(stack, scissorX, scissorY, scissorWidth, scissorHeight);
@@ -1108,7 +1123,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             encoder.moveInPassBufferWriteBarriersOut();
             encoder.flushBufferWriteBarrier();
             encoder.flushPendingBarriersOut(stack);
-            if (context.dynamicRendering()) beginDynamic(stack, true);
+            if (context.dynamicRendering() && renderPass == 0) beginDynamic(stack, true);
             else beginLegacy(stack, true);
         }
         encoder.markRenderPassOpen();
@@ -1190,7 +1205,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             // 此刻 renderPassOpen 已是 false，转换落在通道外那一侧；立刻发出去再重开通道，
             // 和 splitPassForBufferBarrier 一个形状。
             encoder.flushPendingBarriersOut(stack);
-            if (context.dynamicRendering()) beginDynamic(stack, true);
+            if (context.dynamicRendering() && renderPass == 0) beginDynamic(stack, true);
             else beginLegacy(stack, true);
         }
         encoder.markRenderPassOpen();
@@ -1376,6 +1391,17 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      */
     @Override public void nextSubpass() {
         if (descriptor.layout().subpasses().size() <= 1 || ended) return;
+        // 没有 render pass 就没有子通道可推（多子通道通道已强制走 legacy，这里是兜底：
+        // 真进了动态渲染，vkCmdNextSubpass 是非法调用，不如把它变成一条明确的账目错误）。
+        if (renderPass == 0) {
+            if (!dynamicSubpassReported) {
+                dynamicSubpassReported = true;
+                LavaFlowLog.warn("subpass",
+                        "多子通道通道落到了动态渲染上，子通道无法推进；已忽略。"
+                                + " renderPass=0，通道 \"" + passLabel() + "\"");
+            }
+            return;
+        }
         // 前端会在"本子通道一笔都没画"时也推进子通道（空场景下 Depth Bounds 就是这种情况）。
         // 那时我们的通道还没 begin，vkCmdNextSubpass 发不出去；以前直接 return、不记账，于是
         // 我们的子通道计数从此比前端少一位：后面所有绑定都落在错的子通道上（日志里那条

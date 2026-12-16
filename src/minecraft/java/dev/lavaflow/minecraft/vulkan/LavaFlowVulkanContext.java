@@ -1211,10 +1211,15 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             }
             for (int i = 0; i < n; i++) if (colorUses[i] > 1) general[i] = true;
             int colorLayout = LavaFlowVk.colorAttachmentLayout();
+            // 深度布局必须和别处同源：单子通道的 legacyRenderPass 用 depthAttachmentLayout()，
+            // 通道开始前的转换也用它。这里写死 DEPTH_STENCIL_ATTACHMENT_OPTIMAL 时，开
+            // attachmentGeneral（默认开）的机器上深度实际停在 GENERAL，vkCmdBeginRenderPass
+            // 的 initialLayout 与实际布局不符——规范上是未定义行为，真机上表现为随机花屏/漏画。
+            int depthLayout = LavaFlowVk.depthAttachmentLayout();
             VkAttachmentDescription.Buffer attachments = VkAttachmentDescription.calloc(n, stack);
             for (int i = 0; i < n; i++) {
                 boolean isDepth = i == depthLayoutIndex;
-                int layout = isDepth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                int layout = isDepth ? depthLayout
                         : (general[i] ? VK_IMAGE_LAYOUT_GENERAL : colorLayout);
                 attachments.get(i).format(formats[i]).samples(VK_SAMPLE_COUNT_1_BIT)
                         .loadOp(isDepth ? depthLoadOp : loadOps[i])
@@ -1255,7 +1260,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 int depthIndex = sp.depthStencilAttachment();
                 if (depthIndex != com.mojang.renderpearl.api.pipeline.RenderPassLayout.ATTACHMENT_UNUSED) {
                     desc.pDepthStencilAttachment(VkAttachmentReference.calloc(stack).attachment(depthIndex)
-                            .layout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL));
+                            .layout(depthLayout));
                 }
             }
             // 每个子通道两条自依赖：一条带 BY_REGION（配缓冲写可见性屏障），一条不带
