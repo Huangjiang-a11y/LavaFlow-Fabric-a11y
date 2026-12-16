@@ -144,8 +144,7 @@ public final class LavaFlowFrameStats {
     // subtracts the baseline taken at its previous run, so one line describes one window the same way every
     // other counter here does — and the lifetime totals stay readable by tests between reports.
     private static final Map<String, double[]> passGpuMillis = new HashMap<>();
-    /** 通道 GPU 时间表的标签上界（与 passSequences 同理，防止长局无限增长）。 */
-    private static final int PASS_GPU_LABEL_LIMIT = 256;
+
     private static final Map<String, double[]> passGpuMillisAtReport = new HashMap<>();
     private static long timedPasses;
     private static long timedPassesAtReport;
@@ -417,9 +416,9 @@ public final class LavaFlowFrameStats {
     public static void passGpuCompleted(String label, double millis) {
         if (!ENABLED) return;
         // 标签表封顶：键是通道标签字符串，原先不封顶也不清理。
-        if (passGpuMillis.size() >= PASS_GPU_LABEL_LIMIT && !passGpuMillis.containsKey(label)) {
-            passGpuMillis.clear();
-            passGpuMillisAtReport.clear();
+        if (passGpuMillis.size() >= TABLE_LIMIT && !passGpuMillis.containsKey(label)) {
+            keepLargestHalf(passGpuMillis, slot -> slot[1]);
+            passGpuMillisAtReport.keySet().retainAll(passGpuMillis.keySet());
         }
         double[] total = passGpuMillis.computeIfAbsent(label, key -> new double[2]);
         total[0] += millis;
@@ -874,5 +873,38 @@ public final class LavaFlowFrameStats {
     private static double windowAverage(Map.Entry<String, double[]> entry) {
         double samples = windowSamples(entry);
         return samples <= 0 ? 0 : windowSum(entry) / samples;
+    }
+
+    /**
+     * 通道 GPU 时间表的统一上界，{@code -Dlavaflow.statsTableLimit=N} 可改，缺省 256，
+     * 夹在 8～65536（太小丢长尾，太大会失去防增长的意义）。
+     */
+    static final int TABLE_LIMIT = tableLimit();
+
+    /** 读 {@code lavaflow.statsTableLimit}；非正整数按缺省 256 并警告，超范围夹住。 */
+    private static int tableLimit() {
+        String raw = System.getProperty("lavaflow.statsTableLimit");
+        if (raw == null || raw.isBlank()) return 256;
+        try {
+            int value = Integer.parseInt(raw.trim());
+            if (value > 0) return Math.min(Math.max(value, 8), 65536);
+        } catch (NumberFormatException ignored) {
+            // 落到下面的警告；诊断参数不该让游戏起不来
+        }
+        LavaFlowLog.warn("stats", "lavaflow.statsTableLimit=\"" + raw + "\" 不是正整数，按 256 处理");
+        return 256;
+    }
+
+    /** 满表时按计数保留最大的一半，其余丢弃（详见 26.4 同名方法的注释）。 */
+    private static <V> void keepLargestHalf(Map<String, V> table,
+                                            java.util.function.ToDoubleFunction<V> weight) {
+        int target = Math.max(1, TABLE_LIMIT / 2);
+        if (table.size() <= target) return;
+        List<Map.Entry<String, V>> entries = new ArrayList<>(table.entrySet());
+        entries.sort((a, b) -> Double.compare(weight.applyAsDouble(b.getValue()),
+                weight.applyAsDouble(a.getValue())));
+        java.util.Set<String> keep = new java.util.HashSet<>(target * 2);
+        for (int i = 0; i < target && i < entries.size(); i++) keep.add(entries.get(i).getKey());
+        table.keySet().retainAll(keep);
     }
 }
