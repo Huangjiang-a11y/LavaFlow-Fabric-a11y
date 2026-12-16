@@ -301,7 +301,7 @@ gradle --no-daemon clean check jar
 
 `src/test`（纯逻辑）与 `src/minecraft-test`（需 Blaze3D 类，挂在 `check` 上）由 `check` 一起跑；`gradle test` 不跑后者。要靠验证层输出下结论时加 `--no-build-cache --rerun-tasks`，否则增量/缓存命中时用例一个不跑、构建照样变绿。
 
-产物输出至 `build/libs/lavaflow-26.3-0.1.0.jar`；提交打进 JAR，启动时 `[lavaflow:config] build ...` 可见。Actions 会在 lavapipe 上开着验证层真跑 600 帧，断言“验证层确实应答”而非退出码。
+产物输出至 `build/libs/lavaflow-26.3-0.1.0-fix.jar`；提交打进 JAR，启动时 `[lavaflow:config] build ...` 可见。Actions 会在 lavapipe 上开着验证层真跑 600 帧，断言“验证层确实应答”而非退出码。
 
 ## smoke 渲染器
 
