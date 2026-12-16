@@ -420,6 +420,9 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                 // pass 对象会被复用：上一轮若走过多子通道路径，layoutViews 必须清掉，
                 // 否则 beginLegacy 会拿废数组去建帧缓冲。
                 layoutViews = null;
+                // 子通道统计同理：通道对象从池子里复用时，上一轮的计数不能带过来，
+                // 否则单子通道的通道也会顶着 OIT 的管线名和几十笔计数上报。
+                subpassDraws = null;
                 layoutFormats = null;
                 layoutLoadOps = null;
                 layoutStoreFlags = null;
