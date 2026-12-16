@@ -317,7 +317,7 @@ gradle --no-daemon clean check jar
 
 为什么 26.4 要用 Loom 1.19.7、Gradle 9.8：26.4 正式版及其 RC 把 78 个依赖改成了 `3.4.3-mojang` 这类 Mojang fork 后缀，Loom 1.18 把版本号按 `.` 切段转 int 就会抛 `NumberFormatException`，构建在配置阶段直接挂。Cargo 插件 id 因此用 `resolutionStrategy` 映射到 `net.fabricmc:fabric-loom`，wrapper 与 CI 的 `gradle-version` 一起升到 9.8.2。
 
-产物输出至 `build/libs/lavaflow-26.4-0.1.0.jar`；版本号与提交由 `lavaflow-version.txt` 打进 JAR（启动时 `[lavaflow:config] build ...` 一行可见）。
+产物输出至 `build/libs/lavaflow-26.4-0.1.0-fix.jar`；版本号与提交由 `lavaflow-version.txt` 打进 JAR（启动时 `[lavaflow:config] build ...` 一行可见）。
 
 GitHub Actions 对推送/PR/手动触发执行 `gradle --no-daemon clean check jar installDist`，并在 lavapipe 上开着验证层真跑一次渲染器 600 帧：断言“验证层确实应答”，不是退出码为 0（见 smoke 一节）。
 
