@@ -854,24 +854,53 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         for (LavaFlowGpuTextureView view : colorViews) if (view != null) attachmentCount++;
         if (attachmentScratch.length != attachmentCount) attachmentScratch = new long[attachmentCount];
         long[] views = attachmentScratch;
-        VkClearValue.Buffer clearValues = VkClearValue.calloc(attachmentCount, stack);
-        int attachmentIndex = 0;
-        for (int slot = 0; slot < colorViews.length; slot++) {
-            LavaFlowGpuTextureView view = colorViews[slot];
-            if (view == null) continue;
-            views[attachmentIndex] = view.handle();
-            RenderPassDescriptor.Attachment attachment = colorAttachment(slot);
-            if (clears(attachment, resume) && attachment.clearValue().color() != null) {
-                Vector4fc value = attachment.clearValue().color();
-                clearValues.get(attachmentIndex).color()
-                        .float32(stack.floats(value.x(), value.y(), value.z(), value.w()));
+        VkClearValue.Buffer clearValues;
+        if (layoutViews != null) {
+            // layout 路径的通道按 layout 的附件表建（OIT 是 7 个），pClearValues 必须正好 7 条、
+            // 且按附件下标排。以前这里给的是"颜色槽 + 深度"的条数（OIT 只有 2 条），驱动照着
+            // 通道声明的 7 条去读，多出来的 5 条读到的是栈上的残留：深度边界 / 透射率 / 累积
+            // 这几张临时附件的清屏值成了随机数，合成出来就是黑水、绿云，而且每帧、每局都不一样。
+            java.util.List<RenderPassDescriptor.Attachment> all = descriptor.attachments();
+            int n = all.size();
+            clearValues = VkClearValue.calloc(n, stack);
+            for (int i = 0; i < n; i++) {
+                RenderPassDescriptor.Attachment attachment = all.get(i);
+                if (attachment == null || !clears(attachment, resume)) continue;
+                if (i == depthLayoutIndex) {
+                    clearValues.get(i).depthStencil()
+                            .depth(attachment.clearValue().depth())
+                            .stencil(attachment.clearValue().stencil());
+                } else if (attachment.clearValue().color() != null) {
+                    Vector4fc value = attachment.clearValue().color();
+                    clearValues.get(i).color()
+                            .float32(stack.floats(value.x(), value.y(), value.z(), value.w()));
+                }
             }
-            attachmentIndex++;
-        }
-        if (depthView != null) {
-            views[attachmentIndex] = depthView.handle();
-            if (clears(depth, resume)) clearValues.get(attachmentIndex).depthStencil()
-                    .depth(depth.clearValue().depth()).stencil(depth.clearValue().stencil());
+            int viewIndex = 0;
+            for (int slot = 0; slot < colorViews.length; slot++) {
+                if (colorViews[slot] != null) views[viewIndex++] = colorViews[slot].handle();
+            }
+            if (depthView != null) views[viewIndex] = depthView.handle();
+        } else {
+            clearValues = VkClearValue.calloc(attachmentCount, stack);
+            int attachmentIndex = 0;
+            for (int slot = 0; slot < colorViews.length; slot++) {
+                LavaFlowGpuTextureView view = colorViews[slot];
+                if (view == null) continue;
+                views[attachmentIndex] = view.handle();
+                RenderPassDescriptor.Attachment attachment = colorAttachment(slot);
+                if (clears(attachment, resume) && attachment.clearValue().color() != null) {
+                    Vector4fc value = attachment.clearValue().color();
+                    clearValues.get(attachmentIndex).color()
+                            .float32(stack.floats(value.x(), value.y(), value.z(), value.w()));
+                }
+                attachmentIndex++;
+            }
+            if (depthView != null) {
+                views[attachmentIndex] = depthView.handle();
+                if (clears(depth, resume)) clearValues.get(attachmentIndex).depthStencil()
+                        .depth(depth.clearValue().depth()).stencil(depth.clearValue().stencil());
+            }
         }
         long beginRenderPass = resume ? resumeRenderPass()
                 : (pendingDepthClearInline ? clearDepthRenderPass() : renderPass);
