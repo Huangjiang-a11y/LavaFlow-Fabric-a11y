@@ -414,15 +414,16 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             int depthLoadOp = depth == null ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : loadOp(depth, false);
             // 多子通道，或者带 DONT_STORE 瞬时附件的通道，都必须走 layout 构建器：
             // 前者要真的建出子通道，后者要真的别存。其余通道保持原来的单子通道构建，回归面最小。
+            // 子通道统计每轮都要清零：通道对象从池子里复用，上一轮的计数与管线名不能带过来，
+            // 否则单子通道的通道也会顶着 OIT 的管线名和几十笔计数上报。放在分支之外，
+            // 走 layout 路径（多子通道）与走老路径都得清。
+            subpassDraws = null;
             if ((descriptor.layout().subpasses().size() > 1 || hasTransientAttachment()) && attachmentsHaveViews()) {
                 layoutRenderPass(depthLoadOp);
             } else {
                 // pass 对象会被复用：上一轮若走过多子通道路径，layoutViews 必须清掉，
                 // 否则 beginLegacy 会拿废数组去建帧缓冲。
                 layoutViews = null;
-                // 子通道统计同理：通道对象从池子里复用时，上一轮的计数不能带过来，
-                // 否则单子通道的通道也会顶着 OIT 的管线名和几十笔计数上报。
-                subpassDraws = null;
                 layoutFormats = null;
                 layoutLoadOps = null;
                 layoutStoreFlags = null;
