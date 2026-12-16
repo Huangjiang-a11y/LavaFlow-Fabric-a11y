@@ -192,7 +192,7 @@ Sodium 通过检测 Minecraft 自有的 `VulkanDevice` 来选择后端，因此�
 gradle --no-daemon clean check jar installDist
 ```
 
-`src/test`（纯逻辑）与 `src/minecraft-test`（需 Blaze3D 类，挂在 `check` 上；`gradle test` 不跑后者）由 `check` 一起跑；产物在 `build/libs/lavaflow-26.2-0.1.0.jar`。
+`src/test`（纯逻辑）与 `src/minecraft-test`（需 Blaze3D 类，挂在 `check` 上；`gradle test` 不跑后者）由 `check` 一起跑；产物在 `build/libs/lavaflow-26.2-0.1.0-fix.jar`。
 
 CI 会在 lavapipe 上开着验证层真跑渲染器 600 帧，断言“验证层确实应答”（需要 `mesa-vulkan-drivers`、`vulkan-validationlayers` 与 `xvfb`），不是退出码为 0。
 
