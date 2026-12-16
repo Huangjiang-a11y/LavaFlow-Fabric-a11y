@@ -139,7 +139,45 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         System.getLogger("LavaFlow").log(System.Logger.Level.INFO, "pass-pipeline " + name);
     }
 
+    /** 记一笔"哪个子通道、哪条管线画了"，只服务 debugSubpasses 那个开关。 */
+    private void noteSubpassDraw() {
+        if (!LavaFlowLog.DEBUG_SUBPASSES) return;
+        if (descriptor.layout().subpasses().size() <= 1) return;
+        if (subpassDraws == null) subpassDraws = new java.util.LinkedHashMap<>();
+        String name = pipeline == null ? "(no pipeline)" : pipeline.name();
+        subpassDraws.computeIfAbsent(activeSubpass, k -> new java.util.LinkedHashMap<>())
+                .merge(name, 1, Integer::sum);
+    }
+
+    /**
+     * 通道结束时把子通道绘制统计打一行。多子通道通道里"某个子通道一笔都没画"和"画了但结果发黑"
+     * 在画面上一样，只有这张表能分开。
+     */
+    private void reportSubpassDraws() {
+        if (!LavaFlowLog.DEBUG_SUBPASSES || subpassDraws == null || subpassDraws.isEmpty()) return;
+        int subpasses = descriptor.layout().subpasses().size();
+        String label = passLabel();
+        if (!SUBPASS_REPORTED.add(label)) return;
+        StringBuilder sb = new StringBuilder("[subpass] ").append(label)
+                .append(" subpasses=").append(subpasses).append(" drawn=").append(subpassDraws.size());
+        for (int sp = 0; sp < subpasses; sp++) {
+            sb.append(" | sp").append(sp).append(':');
+            java.util.Map<String, Integer> byPipeline = subpassDraws.get(sp);
+            if (byPipeline == null || byPipeline.isEmpty()) {
+                sb.append(" (empty)");
+                continue;
+            }
+            boolean first = true;
+            for (var e : byPipeline.entrySet()) {
+                sb.append(first ? " " : ", ").append(e.getValue()).append('x').append(e.getKey());
+                first = false;
+            }
+        }
+        LavaFlowLog.info("subpass", sb.toString());
+    }
+
     private void noteDrawKind(String kind) {
+        noteSubpassDraw();
         if (!DEBUG_DRAWS) return;
         if (!SEEN_DRAW_KINDS.add(kind)) return;
         System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
@@ -207,6 +245,11 @@ final class LavaFlowRenderPass implements RenderPassBackend {
     private boolean colorTargetMismatchReported;
     /** 管线绑定诊断：每条管线名只打一次。 */
     private static final java.util.Set<String> BIND_REPORTED =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** 子通道绘制统计：子通道号 -> (管线名 -> 笔数)。只有开着 debugSubpasses 时才记。 */
+    private java.util.Map<Integer, java.util.Map<String, Integer>> subpassDraws;
+    /** 每个通道标签只报一次子通道统计。 */
+    private static final java.util.Set<String> SUBPASS_REPORTED =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
     // 诊断用：当前绑在 slot 0 的顶点缓冲、以及当前的索引缓冲的"对象本身"——哨兵要拿它们的大小
     // 和主机映射来核对这一笔绘制到底在读什么。句柄记录里没有这些。
@@ -651,6 +694,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         } finally {
             // 无论是正常结束还是“什么都没录”的空通道，对象都回池子；
             // 放在 finally 里是因为上面那条 return 也是正常出口。
+            reportSubpassDraws();
             encoder.releasePass(this);
         }
     }

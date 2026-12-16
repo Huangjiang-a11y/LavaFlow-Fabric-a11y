@@ -48,6 +48,12 @@ public final class LavaFlowLog {
     static final boolean DEBUG_BINDS = Boolean.getBoolean("lavaflow.debugBinds");
     static final boolean MERGE_CANDIDATES = Boolean.getBoolean("lavaflow.mergeCandidates");
     static final boolean LOG_PACK = Boolean.getBoolean("lavaflow.logPack");
+    /**
+     * {@code -Dlavaflow.debugSubpasses=true}：多子通道通道结束时，打出"每个子通道里有哪几条管线、
+     * 各画了几笔"。用它分辨"前端根本没画某个子通道"和"画了但结果不对"——OIT 的水发黑就是
+     * 卡在这两种可能之间，日志里看不出区别。
+     */
+    static final boolean DEBUG_SUBPASSES = Boolean.getBoolean("lavaflow.debugSubpasses");
 
     /**
      * 日志语言：中文或英文，缺省英文。
