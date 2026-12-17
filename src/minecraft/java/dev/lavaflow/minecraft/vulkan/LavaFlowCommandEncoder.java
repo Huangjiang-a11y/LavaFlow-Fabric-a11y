@@ -42,14 +42,24 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         for (String part : v.split(",")) {
             String t = part.trim();
-            if (!t.isEmpty()) out.add(t);
+            if (t.isEmpty()) continue;
+            out.add(t);
+            // 26.2 自己的标签里有下划线（Sky_disc），所以 _ 不能一律当空格：原样收一份，
+            // 再把 _ 换成空格的版本也收一份（标签含空格时用 GUI_after_blur 这种写法照样命中）。
+            String spaced = t.replace('_', ' ');
+            if (!spaced.equals(t)) out.add(spaced);
+            out.add(t.replace('+', ' '));
         }
         return java.util.Set.copyOf(out);
     }
     // 26.2 天空合并是真有用的：Sky_disc/Sky_sun/Sky_moon 同附件连续绘制，实测省 load+store。
-    // 默认就开这三个；-Dlavaflow.passMergeLabels= 可覆盖，-Dlavaflow.noPassMerge=true 全关。
+    // 另加 26.4 实测的一对（d2e1a91）：Post pass minecraft:blur/5 -> GUI after blur，
+    // 界面模糊链最后一环，每帧合一次省约 0.85ms 的一次整屏 load/store。
+    // 注意 26.2 的 resumeIntoPass 只认"下一份"在不在白名单里，所以那一对的下一份 GUI after blur
+    // 也要在白名单里（26.3/26.4 认前后任意一方）。
+    // -Dlavaflow.passMergeLabels= 可覆盖（显式空 = 不合并），-Dlavaflow.noPassMerge=true 全关。
     private static final java.util.Set<String> MERGEABLE =
-            parseMergeableLabels("Sky_disc,Sky_sun,Sky_moon");
+            parseMergeableLabels("Sky_disc,Sky_sun,Sky_moon,Post pass minecraft:blur/5,GUI after blur");
 
     private boolean renderPassOpen;
     /** 有缓冲被拷贝写过、但还没发屏障。 */
@@ -114,6 +124,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private int lastMergeX, lastMergeY, lastMergeW, lastMergeH;
     private boolean lastMergeDynamic;
     private final java.util.Set<String> mergeCandidatesReported = new java.util.HashSet<>();
+    private final java.util.Set<String> mergeDeferNotes = new java.util.HashSet<>();
     /** 挂起通道的计时槽：vkCmdWriteTimestamp 只许在通道外，推迟结束时不能照常写，留到 endPassNow。 */
     private int pendingPassTimed = -1;
     private LavaFlowRenderPass activeRenderPass;
@@ -601,7 +612,16 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         lastMergeLabel = label; lastMergeRenderPass = renderPass; lastMergeFramebuffer = framebuffer;
         lastMergeX = x; lastMergeY = y; lastMergeW = width; lastMergeH = height;
         lastMergeDynamic = dynamic;
-        if (!PASS_MERGE || dynamic || !MERGEABLE.contains(label)) { endPassNow(); return false; }
+        if (!PASS_MERGE || dynamic || !MERGEABLE.contains(label)) {
+            if (LavaFlowLog.MERGE_CANDIDATES && mergeDeferNotes.add("skip:" + label)) {
+                System.err.println("[lavaflow:merge-defer-skip] " + label + " noPassMerge=" + !PASS_MERGE
+                        + " dynamic=" + dynamic + " whitelisted=" + MERGEABLE.contains(label));
+            }
+            endPassNow(); return false;
+        }
+        if (LavaFlowLog.MERGE_CANDIDATES && mergeDeferNotes.add("defer:" + label)) {
+            System.err.println("[lavaflow:merge-defer] " + label + " 结束时先不结束（等下一份同附件通道）");
+        }
         pendingPassEnd = true;
         pendingPassDynamic = dynamic;
         pendingRenderPass = renderPass;
@@ -638,6 +658,16 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 && MERGEABLE.contains(label)
                 && !label.equals(pendingLabel);
         if (same) { pendingPassEnd = false; LavaFlowFrameStats.mergeTaken(); return true; }
+        if (LavaFlowLog.MERGE_CANDIDATES) {
+            String why = dynamic != pendingPassDynamic ? "dynamic"
+                    : renderPass != pendingRenderPass ? "renderPass"
+                    : framebuffer != pendingFramebuffer ? "framebuffer"
+                    : (x != pendingX || y != pendingY || width != pendingW || height != pendingH) ? "area"
+                    : label.equals(pendingLabel) ? "same-label" : "whitelist(next)";
+            if (mergeDeferNotes.add("resume-fail:" + why + ":" + pendingLabel + "->" + label)) {
+                System.err.println("[lavaflow:merge-skip] " + pendingLabel + " -> " + label + " 接不上：" + why);
+            }
+        }
         // 不能先清 pendingPassEnd 再调 endPassNow：它开头就检查该标志（26.4 ac388e0 同源 bug）。
         endPassNow();
         return false;
@@ -648,6 +678,11 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     }
 
     /** 真正结束挂起的那份通道；提交之前必须先调。 */
+    /** 通道外限定命令（拷贝、清屏、写时间戳）录之前先收掉挂起的通道，否则会落进开着的通道。 */
+    private void closeDeferredPass() {
+        if (pendingPassEnd) endPassNow();
+    }
+
     void endPassNow() {
         if (!pendingPassEnd) return;
         pendingPassEnd = false;
@@ -743,6 +778,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     }
 
     @Override public void clearColorTexture(GpuTexture gpuTexture, Vector4fc color) {
+        closeDeferredPass();
         LavaFlowGpuTexture texture = texture(gpuTexture);
         boolean keepLayout = LavaFlowVk.clearGen() && texture.layout() == VK_IMAGE_LAYOUT_GENERAL;
         if (!keepLayout) {
@@ -832,6 +868,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
 
     /** 能推迟就推迟；推迟不了时按旧写法立即清。 */
     @Override public void clearDepthTexture(GpuTexture gpuTexture, double value) {
+        closeDeferredPass();
         LavaFlowGpuTexture texture = texture(gpuTexture);
         // 推迟到通道内清只在通道已经开着时才必要（通道内不能做布局转换）。通道没开就直接清掉：
         // 这样"画手持物品前清深度"一定发生在手持物品那份通道之前，不依赖"下一个用它的通道"是谁。
@@ -892,6 +929,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
      *               是主机写入还是纯拷贝。
      */
     private void copyToBuffer(GpuBufferSlice source, GpuBufferSlice destination, String origin) {
+        closeDeferredPass();
         if (source.length() > destination.length()) throw new IllegalArgumentException("Destination buffer slice is too small");
         if (!LavaFlowSync.NARROW_BARRIER) {
             long sourceHandle = buffer(source).handle();
@@ -955,6 +993,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         device.defer(staging);
     }
     @Override public void copyBufferToTexture(GpuBufferSlice source, int rowOffset, int imageOffset, int rowLength, int imageHeight, GpuTexture target, int x, int y, int width, int height, int mip, int layer) {
+        closeDeferredPass();
         flushBufferWriteBarrier();
         LavaFlowGpuTexture texture = texture(target);
         int dstLayout = LavaFlowVk.copyDstLayout();
@@ -1031,6 +1070,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         return serial <= completedSerial;
     }
     @Override public void writeTimestamp(GpuQueryPool pool, int index) {
+        closeDeferredPass();
         // Reset the query slot in the same command buffer before writing the timestamp.
         // Without this, the slot keeps its previous GPU tick across frames; on TBDR drivers
         // (Mali) that can be a smaller value than the next write after counter wrap-around,

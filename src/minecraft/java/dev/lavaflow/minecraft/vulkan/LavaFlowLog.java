@@ -152,6 +152,14 @@ public final class LavaFlowLog {
             line.append("；诊断表上界(statsTableLimit)=").append(tableLimit.trim())
                     .append(" 条，满表丢一半、留最大的那半");
         }
+                String mergeLabels = System.getProperty("lavaflow.passMergeLabels");
+        if (mergeLabels == null) {
+            line.append("；合并白名单(passMergeLabels)=默认");
+        } else if (mergeLabels.isBlank()) {
+            line.append("；合并白名单(passMergeLabels)=空（不合并）");
+        } else {
+            line.append("；合并白名单(passMergeLabels)=").append(mergeLabels.trim());
+        }
         LOGGER.log(System.Logger.Level.INFO, line.toString());
     }
 
