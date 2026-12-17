@@ -1139,6 +1139,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         if (!keepLayout) restoreSampledLayout(texture);
     }
     @Override public void copyTextureToTexture(GpuTexture source, GpuTexture target, int mip, int targetX, int targetY, int sourceX, int sourceY, int width, int height) {
+        closeDeferredPass();
         flushBufferWriteBarrier();
         LavaFlowGpuTexture src = texture(source), dst = texture(target);
         transitionTo(src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); transitionTo(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
