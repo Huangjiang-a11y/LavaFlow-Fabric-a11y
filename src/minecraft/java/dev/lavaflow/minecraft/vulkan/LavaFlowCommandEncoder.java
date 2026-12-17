@@ -108,26 +108,28 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     // 通道合并：只对白名单里的通道放行（Main 与 Item in hand 的附件集合完全一致）。
     // 真机数据：Item in hand 平均只有一笔绘制，却占整屏颜色+深度的读回写回，约 1.2 ms。
     private static final boolean PASS_MERGE = !Boolean.getBoolean("lavaflow.noPassMerge");
-    // 通道合并白名单，默认空（不合并）。机制保留：挂起结束、续画、收尾都在。
+    // 通道合并白名单。默认只放一对：界面模糊链的最后一环 blur/5 -> GUI after blur。
     //
-    // 放开过的实测（2026-12-14，Mali-G76）：把所有真实通道都放进白名单（枚举 + Animate/Post pass
-    // 前缀）后，启动约 15 秒后 vkWaitForFences 报 VK_ERROR_DEVICE_LOST，日志里没有一条合并记录。
-    // 原因不是某一对错，而是被推迟结束的通道还开着，间隔里的拷贝/查询重置等通道外命令被录了进去。
-    // 窄名单「Item in hand,3d crosshair」此前量过也是 0 次合并（两段之间必有布局转换），
-    // 默认开只剩推迟的风险、没有收益，所以默认关。
+    // 真机实测（2026-12-17，Mali-G76，d2e1a91）：这一对每帧合一次（merge=1.00），
+    // passes/帧 12.4 -> 11.3，blur/5（1.32ms）+ GUI after blur（1.58ms）合成一条 2.05ms，
+    // 省掉约 0.85ms 的一次整屏 load/store，无 DEVICE_LOST。只在界面开着、模糊链在跑时出现。
     //
-    // 要再试：-Dlavaflow.passMergeLabels=Item in hand,3d crosshair；整体关：-Dlavaflow.noPassMerge=true。
-    // 真的合上了，sync 行 merge= 非零且 stderr 打 [lavaflow:merge]。
-    // 默认空。复验证据（d6370da，22 行 sync 全是 merge=0.00 且无 [lavaflow:merge]）：
-    // 26.4 每帧只有 Item in hand 一份，3d crosshair 通道不存在——准心绘制走 GUI before blur，
-    // 白名单里那个名字永远匹配不到。Item in hand 与下一份之间常隔着 Item_to_GUI_item_atlas。
-    // 0053b8b 的前提（准心是独立纯色通道）在 26.4 不成立；全量放开会 DEVICE_LOST。
-    // 要在 26.4 试，只能显式加参数：-Dlavaflow.passMergeLabels=Item in hand,GUI before blur。
+    // 历史教训（留着）：2026-12-14 把所有真实通道都放进白名单后，启动约 15 秒
+    // vkWaitForFences 报 VK_ERROR_DEVICE_LOST —— 被推迟结束的通道还开着，间隔里的拷贝/查询
+    // 重置等通道外命令被录了进去。现在这些入口都先 closeDeferredPass()（见该方法注释），
+    // 再放宽白名单才不会炸。Cubemap -> GUI before blur 合不了：
+    // 两段之间每帧都有 1 次 XFER_DST->XFER_SRC 布局转换（标题界面 trans 4.0 次/帧），转换前
+    // 必须先真正结束通道。Item in hand / 3d crosshair 在 26.4 也不成立（准心走 GUI before blur）。
+    //
+    // 覆盖：-Dlavaflow.passMergeLabels=GUI_before_blur（空格写 _）；显式空值 = 不合并；
+    // 整体关：-Dlavaflow.noPassMerge=true。合上了 sync 行 merge= 非零且 stderr 打 [lavaflow:merge]。
+    private static final String DEFAULT_MERGE_LABEL = "Post pass minecraft:blur/5";
     private static final java.util.Set<String> MERGEABLE = parseMergeableLabels();
 
     private static java.util.Set<String> parseMergeableLabels() {
-        String v = System.getProperty("lavaflow.passMergeLabels", "");
-        if (v == null || v.isBlank()) return java.util.Set.of();
+        String v = System.getProperty("lavaflow.passMergeLabels");
+        if (v == null) return java.util.Set.of(DEFAULT_MERGE_LABEL);
+        if (v.isBlank()) return java.util.Set.of();
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         for (String part : v.split(",")) {
             // 标签里有空格（"GUI before blur"），而 JVM 参数按空格分词，直接写会被启动器拆成

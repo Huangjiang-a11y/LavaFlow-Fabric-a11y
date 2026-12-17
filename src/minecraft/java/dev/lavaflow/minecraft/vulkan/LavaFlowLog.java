@@ -186,10 +186,14 @@ public final class LavaFlowLog {
                     .append(" 条，满表丢一半、留最大的那半");
         }
         // 合并白名单和诊断表上界一样：不是布尔开关，但会改变行为，照实打出来（含已还原的空格）。
-        String mergeLabels = System.getProperty("lavaflow.passMergeLabels", "").trim();
-        if (!mergeLabels.isEmpty()) {
+        String mergeLabels = System.getProperty("lavaflow.passMergeLabels");
+        if (mergeLabels == null) {
+            line.append("；合并白名单(passMergeLabels)=默认(Post pass minecraft:blur/5)");
+        } else if (mergeLabels.isBlank()) {
+            line.append("；合并白名单(passMergeLabels)=空（不合并）");
+        } else {
             line.append("；合并白名单(passMergeLabels)=")
-                    .append(mergeLabels.replace('_', ' ').replace('+', ' '));
+                    .append(mergeLabels.trim().replace('_', ' ').replace('+', ' '));
         }
         LOGGER.log(System.Logger.Level.INFO, line.toString());
     }
