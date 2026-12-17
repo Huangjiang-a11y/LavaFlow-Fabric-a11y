@@ -1157,7 +1157,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 + (long) VkBufferMemoryBarrier2KHR.SIZEOF * bufferCount
                 + (long) VkMemoryBarrier2KHR.SIZEOF * memoryCount
                 + VkDependencyInfoKHR.SIZEOF;
-        boolean offStack = bytes > 24576;
+        // 阈值 8 KiB（原来是 24 KiB）：线程栈 64 KiB 是整个线程共用的，LavaFlowDescriptorCache
+        // 的批释放也可能同时在栈上占 8 KiB，两处各 8 KiB、合计 16 KiB，留足余量。
+        boolean offStack = bytes > 8192;
         long heapMemory = 0;
         long heapBuffers = 0;
         long heapImages = 0;
