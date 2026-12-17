@@ -168,6 +168,7 @@ public final class LavaFlowLog {
             {"serializeSubmit", "lavaflow.serializeSubmit", "串行提交"},
             {"skipRepeatDepthClear", "lavaflow.skipRepeatDepthClear", "跳过重复深度清屏"},
             {"noTransitionBatch", "lavaflow.noTransitionBatch", "关闭转换合批"},
+            {"mergeCandidates", "lavaflow.mergeCandidates", "通道合并候选/原因"},
         };
         StringBuilder line = new StringBuilder("[lavaflow:config] ");
         int on = 0;
@@ -183,6 +184,12 @@ public final class LavaFlowLog {
         if (tableLimit != null) {
             line.append("；诊断表上界(statsTableLimit)=").append(tableLimit.trim())
                     .append(" 条，满表丢一半、留最大的那半");
+        }
+        // 合并白名单和诊断表上界一样：不是布尔开关，但会改变行为，照实打出来（含已还原的空格）。
+        String mergeLabels = System.getProperty("lavaflow.passMergeLabels", "").trim();
+        if (!mergeLabels.isEmpty()) {
+            line.append("；合并白名单(passMergeLabels)=")
+                    .append(mergeLabels.replace('_', ' ').replace('+', ' '));
         }
         LOGGER.log(System.Logger.Level.INFO, line.toString());
     }
