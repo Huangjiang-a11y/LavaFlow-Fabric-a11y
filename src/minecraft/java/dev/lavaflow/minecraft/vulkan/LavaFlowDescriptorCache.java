@@ -203,8 +203,11 @@ final class LavaFlowDescriptorCache {
         if (staleSets.isEmpty() && staleViews.isEmpty()) return;
         device.defer(() -> {
             for (Long view : staleViews) vkDestroyBufferView(context.device(), view, null);
-            try (MemoryStack stack = stackPush()) {
-                for (CachedSet set : staleSets) {
+            // 每份集合一个栈帧：以前是一帧里循环 stack.longs，加载结束时一次性作废的集合一多就把
+            // 64KB 栈撑爆（真机 26.3 加载界面 OutOfMemoryError: Out of stack space，
+            // LavaFlowDescriptorCache.java:192）。逐份 push/pop，用量与集合数无关。
+            for (CachedSet set : staleSets) {
+                try (MemoryStack stack = stackPush()) {
                     check(vkFreeDescriptorSets(context.device(), set.pool(), stack.longs(set.set())),
                             "vkFreeDescriptorSets");
                 }
