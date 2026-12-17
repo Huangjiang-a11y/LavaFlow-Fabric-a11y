@@ -1232,8 +1232,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                               VkMemoryBarrier.Buffer memory,
                               VkBufferMemoryBarrier.Buffer buffers,
                               VkImageMemoryBarrier.Buffer images) {
-        // 线程栈只有 64 KiB。首次载入图集时一次要转 5000+ 条图片屏障，结构体一换大就撑爆——
-        // 那是 OutOfMemoryError（Error），会把解码器状态留在半截。所以超过阈值就改用原生堆。
+        // 线程栈只有 64 KiB，而且是整个线程共用的（其他 mod 也在用同一根栈）。首次载入图集时
+        // 一次要转 5000+ 条图片屏障，结构体一换大就撑爆——那是 OutOfMemoryError（Error），会把
+        // 解码器状态留在半截。阈值定 16 KiB：别处（如 LavaFlowDescriptorCache 的批释放）也可能
+        // 同时在栈上占一份，两条各 16 KiB 加上外层帧仍在 64 KiB 之内。超过就改用原生堆。
         int imageCount = images == null ? 0 : images.capacity();
         int bufferCount = buffers == null ? 0 : buffers.capacity();
         int memoryCount = memory == null ? 0 : memory.capacity();
@@ -1241,7 +1243,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 + (long) VkBufferMemoryBarrier2KHR.SIZEOF * bufferCount
                 + (long) VkMemoryBarrier2KHR.SIZEOF * memoryCount
                 + VkDependencyInfoKHR.SIZEOF;
-        boolean offStack = bytes > 24576;
+        boolean offStack = bytes > 16384;
         long heapMemory = 0;
         long heapBuffers = 0;
         long heapImages = 0;
