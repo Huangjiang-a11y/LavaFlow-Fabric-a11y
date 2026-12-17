@@ -130,7 +130,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         if (v == null || v.isBlank()) return java.util.Set.of();
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         for (String part : v.split(",")) {
-            String t = part.trim();
+            // 标签里有空格（"GUI before blur"），而 JVM 参数按空格分词，直接写会被启动器拆成
+            // 两个参数（表现为 "Could not find or load main class before"）。用 + 代空格。
+            String t = part.trim().replace('+', ' ');
             if (!t.isEmpty()) out.add(t);
         }
         return java.util.Set.copyOf(out);
