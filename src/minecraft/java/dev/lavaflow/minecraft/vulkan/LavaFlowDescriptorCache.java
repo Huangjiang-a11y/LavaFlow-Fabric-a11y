@@ -206,7 +206,7 @@ final class LavaFlowDescriptorCache {
             if (staleSets.isEmpty()) return;
             // 按 pool 归组再删：vkFreeDescriptorSets 一次能收一组集合。以前一帧里循环 stack.longs
             // 会把 64KB 栈撑爆（真机 26.3 加载界面 OutOfMemoryError: Out of stack space，
-            // LavaFlowDescriptorCache.java:192）。现在每 2048 个一组、每组一个栈帧（16KB，且在 emitBarrier2 那条 24KB 线以下），
+            // LavaFlowDescriptorCache.java:192）。现在每 1024 个一组、每组一个栈帧（8KB），
             // 既不会撑爆，也不必每份集合 push/pop 一次。
             java.util.LinkedHashMap<Long, java.util.ArrayList<Long>> byPool = new java.util.LinkedHashMap<>();
             for (CachedSet set : staleSets) {
@@ -214,8 +214,8 @@ final class LavaFlowDescriptorCache {
             }
             for (java.util.Map.Entry<Long, java.util.ArrayList<Long>> entry : byPool.entrySet()) {
                 java.util.ArrayList<Long> ids = entry.getValue();
-                for (int from = 0; from < ids.size(); from += 2048) {
-                    int to = Math.min(ids.size(), from + 2048);
+                for (int from = 0; from < ids.size(); from += 1024) {
+                    int to = Math.min(ids.size(), from + 1024);
                     try (MemoryStack stack = stackPush()) {
                         LongBuffer buffer = stack.mallocLong(to - from);
                         for (int i = from; i < to; i++) buffer.put(i - from, ids.get(i));
