@@ -203,13 +203,25 @@ final class LavaFlowDescriptorCache {
         if (staleSets.isEmpty() && staleViews.isEmpty()) return;
         device.defer(() -> {
             for (Long view : staleViews) vkDestroyBufferView(context.device(), view, null);
-            // 每份集合一个栈帧：以前是一帧里循环 stack.longs，加载结束时一次性作废的集合一多就把
-            // 64KB 栈撑爆（真机 26.3 加载界面 OutOfMemoryError: Out of stack space，
-            // LavaFlowDescriptorCache.java:192）。逐份 push/pop，用量与集合数无关。
+            if (staleSets.isEmpty()) return;
+            // 按 pool 归组再删：vkFreeDescriptorSets 一次能收一组集合。以前一帧里循环 stack.longs
+            // 会把 64KB 栈撑爆（真机 26.3 加载界面 OutOfMemoryError: Out of stack space，
+            // LavaFlowDescriptorCache.java:192）。现在每 4096 个一组、每组一个栈帧（32KB），
+            // 既不会撑爆，也不必每份集合 push/pop 一次。
+            java.util.LinkedHashMap<Long, java.util.ArrayList<Long>> byPool = new java.util.LinkedHashMap<>();
             for (CachedSet set : staleSets) {
-                try (MemoryStack stack = stackPush()) {
-                    check(vkFreeDescriptorSets(context.device(), set.pool(), stack.longs(set.set())),
-                            "vkFreeDescriptorSets");
+                byPool.computeIfAbsent(set.pool(), ignored -> new java.util.ArrayList<>(256)).add(set.set());
+            }
+            for (java.util.Map.Entry<Long, java.util.ArrayList<Long>> entry : byPool.entrySet()) {
+                java.util.ArrayList<Long> ids = entry.getValue();
+                for (int from = 0; from < ids.size(); from += 4096) {
+                    int to = Math.min(ids.size(), from + 4096);
+                    try (MemoryStack stack = stackPush()) {
+                        LongBuffer buffer = stack.mallocLong(to - from);
+                        for (int i = from; i < to; i++) buffer.put(i - from, ids.get(i));
+                        check(vkFreeDescriptorSets(context.device(), entry.getKey(), buffer),
+                                "vkFreeDescriptorSets");
+                    }
                 }
             }
         });
