@@ -158,6 +158,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private int lastMergeX, lastMergeY, lastMergeW, lastMergeH;
     private boolean lastMergeStored;
     private final java.util.Set<String> mergeCandidatesReported = new java.util.HashSet<>();
+    private final java.util.Set<String> mergeDeferNotes = new java.util.HashSet<>();
     /**
      * 挂起通道的计时槽。vkCmdWriteTimestamp 只许录在渲染通道之外，所以通道被推迟结束时不能照常
      * 写时间戳——留到 endPassNow 真正结束之后再写。合并成功时保留最早那一个，两段合起来的时长
@@ -679,7 +680,15 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         lastMergeX = x; lastMergeY = y; lastMergeW = width; lastMergeH = height;
         lastMergeDynamic = dynamic; lastMergeStored = allStored;
         if (!PASS_MERGE || dynamic || !allStored || !mergeable(label)) {
+            if (LavaFlowLog.MERGE_CANDIDATES && mergeDeferNotes.add("skip:" + label)) {
+                System.err.println("[lavaflow:merge-defer-skip] " + label + " noPassMerge=" + !PASS_MERGE
+                        + " dynamic=" + dynamic + " allStored=" + allStored + " whitelisted=" + mergeable(label));
+            }
             endPassNow(); return false;
+        }
+        if (LavaFlowLog.MERGE_CANDIDATES && mergeDeferNotes.add("defer:" + label)) {
+            System.err.println("[lavaflow:merge-defer] " + label
+                    + LavaFlowLog.t(" 结束时先不结束（等下一份同附件通道）", " deferred: waiting for the next pass"));
         }
         pendingPassEnd = true; pendingPassDynamic = dynamic; pendingRenderPass = renderPass;
         pendingFramebuffer = framebuffer; pendingX = x; pendingY = y; pendingW = width; pendingH = height;
@@ -728,6 +737,20 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                         + LavaFlowLog.t(" 合上（同一份通道内续画）", " merged (continued inside the same pass)"));
             }
             return true;
+        }
+        if (LavaFlowLog.MERGE_CANDIDATES) {
+            String why = dynamic != pendingPassDynamic ? "dynamic"
+                    : renderPass != pendingRenderPass ? "renderPass"
+                    : framebuffer != pendingFramebuffer ? "framebuffer"
+                    : (x != pendingX || y != pendingY || width != pendingW || height != pendingH) ? "area"
+                    : label.equals(pendingLabel) ? "same-label"
+                    : !(mergeable(label) || mergeable(pendingLabel)) ? "whitelist" : "?";
+            if (mergeDeferNotes.add("resume-fail:" + why + ":" + pendingLabel + "->" + label)) {
+                System.err.println("[lavaflow:merge-skip] " + pendingLabel + " -> " + label
+                        + " 接不上：" + why + " (renderPass=" + Long.toHexString(renderPass)
+                        + " vs " + Long.toHexString(pendingRenderPass)
+                        + ", fb=" + Long.toHexString(framebuffer) + " vs " + Long.toHexString(pendingFramebuffer) + ")");
+            }
         }
         // 不能先清 pendingPassEnd 再调 endPassNow：它开头就检查该标志，清早了通道根本不会结束，
         // 下一份 vkCmdBeginRenderPass 就录在还开着的通道里。让 endPassNow 自己清。
