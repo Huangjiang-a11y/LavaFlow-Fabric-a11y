@@ -832,6 +832,11 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         // 单测的回收阶段都是这个形状），那样的屏障会引用一张失效的 VkImage。
         // 验证层的原话：pImageMemoryBarriers[i].image Invalid VkImage Object。
         if (texture.isClosed()) return;
+        // 只在真要转换时才结束挂起的通道。以前 endPassNow() 放在判等之前，于是每份通道
+        // 开始时 ensureBegun 对颜色/深度/采样纹理各探一次 transitionTo（布局本来就一致），
+        // 每探一次就把通道合并挂起的那份通道强行结束了 —— 合并永远合不上，且没有日志：
+        // 真机 2026-12-17 的症状是 [lavaflow:merge-defer] 有、[lavaflow:merge-skip] 一条没有。
+        if (texture.effectiveLayout() == targetLayout) return;
         endPassNow();
         int sourceLayout = texture.effectiveLayout();
         if (sourceLayout == targetLayout) return;
