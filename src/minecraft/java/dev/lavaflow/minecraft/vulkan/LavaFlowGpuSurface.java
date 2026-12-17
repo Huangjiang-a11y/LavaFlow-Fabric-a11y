@@ -245,6 +245,8 @@ final class LavaFlowGpuSurface implements GpuSurfaceBackend {
         ensureConfigured();
         if (currentImage == NO_IMAGE) throw new IllegalStateException("No swapchain image has been acquired");
         LavaFlowCommandEncoder encoder = (LavaFlowCommandEncoder)backend;
+        // 通道合并把上一份通道的结束推迟了：blit 是通道外命令，录之前必须先把那份收尾。
+        encoder.endPassNow();
         encoder.waitFor(acquireSemaphores[acquireSemaphoreIndex]);
         LavaFlowGpuTexture source = (LavaFlowGpuTexture)sourceView.texture();
         encoder.transitionTo(source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);

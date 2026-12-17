@@ -736,6 +736,19 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         if (pendingPassTimed < 0) pendingPassTimed = pass;
     }
 
+    /**
+     * 通道外限定的命令（拷贝、清屏、查询 reset、写时间戳）录进命令流之前必须先收尾。
+     *
+     * <p>通道合并会把上一份通道的结束推迟（{@code pendingPassEnd}，{@code renderPassOpen} 仍然为真），
+     * 这时若把这些命令照常录进去，它们就落在还开着的渲染通道里：vkCmdCopyBuffer / CopyBufferToImage /
+     * ClearColorImage / ResetQueryPool / WriteTimestamp 都不许出现在通道内 —— 验证层会报，
+     * 真机上表现为 vkWaitForFences 返回 VK_ERROR_DEVICE_LOST（2026-12-14 全量放开白名单时就是这样）。
+     * 所以凡是不属于绘制的入口，开头先调这一句。
+     */
+    private void closeDeferredPass() {
+        if (pendingPassEnd) endPassNow();
+    }
+
     void endPassNow() {
         if (!pendingPassEnd) return;
         boolean wasDynamic = pendingPassDynamic;
@@ -806,6 +819,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     }
 
     @Override public void clearColorTexture(GpuTexture gpuTexture, Vector4fc color) {
+        closeDeferredPass();
         LavaFlowGpuTexture texture = texture(gpuTexture);
         if (renderPassOpen && !warnedClearInsidePass) {
             warnedClearInsidePass = true;
@@ -839,6 +853,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         clearColorTexture(color, value); clearDepthTexture(depth, depthValue);
     }
     @Override public void clearDepthTexture(GpuTexture gpuTexture, double value) {
+        closeDeferredPass();
         LavaFlowGpuTexture texture = texture(gpuTexture);
         // 能当渲染目标的深度图（主深度就是）一律推迟到它那个通道开头就地清：
         // legacy 通道是 DONT_CARE + vkCmdClearAttachments，动态渲染是 loadOp，两种都省掉
@@ -898,6 +913,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     }
 
     @Override public void clearStencilTexture(GpuTexture gpuTexture, byte value) {
+        closeDeferredPass();
         LavaFlowGpuTexture texture = texture(gpuTexture);
         try (MemoryStack stack = stackPush()) {
             int previous = texture.effectiveLayout();
@@ -971,6 +987,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
      *               是主机写入还是纯拷贝。
      */
     private void copyToBuffer(GpuBufferSlice source, GpuBufferSlice destination, String origin) {
+        closeDeferredPass();
         if (source.length() > destination.length()) throw new IllegalArgumentException("Destination buffer slice is too small");
         if (!LavaFlowSync.NARROW_BARRIER && !LavaFlowSync.COPY_BARRIER_EAGER) {
             long sourceHandle = buffer(source).handle();
@@ -1044,6 +1061,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         copyBufferToTexture(staging, 0, 0, width, height, target, x, y, width, height, mip, layer);
     }
     @Override public void copyBufferToTexture(GpuBufferSlice source, int rowOffset, int imageOffset, int rowLength, int imageHeight, GpuTexture target, int x, int y, int width, int height, int mip, int layer) {
+        closeDeferredPass();
         flushBufferWriteBarrier();
         LavaFlowGpuTexture texture = texture(target);
         int dstLayout = LavaFlowVk.copyDstLayout();
@@ -1068,6 +1086,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     // a readback that needs to be waited on now goes through GpuFence (createFence), so there is nothing
     // left for the backend to notify. Only the rectangle form is still abstract.
     @Override public void copyTextureToBuffer(GpuTexture source, GpuBuffer target, long offset, int mip, int x, int y, int width, int height) {
+        closeDeferredPass();
         flushBufferWriteBarrier();
         LavaFlowGpuTexture texture = texture(source);
         boolean keepLayout = LavaFlowVk.clearGen() && texture.effectiveLayout() == VK_IMAGE_LAYOUT_GENERAL;
@@ -1122,6 +1141,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         return serial <= completedSerial;
     }
     @Override public void writeTimestamp(GpuQueryPool pool, int index) {
+        closeDeferredPass();
         // Reset the query slot in the same command buffer before writing the timestamp.
         // Without this, the slot keeps its previous GPU tick across frames; on TBDR drivers
         // (Mali) that can be a smaller value than the next write after counter wrap-around,
