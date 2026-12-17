@@ -130,6 +130,16 @@ public final class LavaFlowFrameStats {
     /** 上传侧记账：调用次数、字节数、主机侧耗时（进入世界那一阵的卡顿要先分清是不是这里）。 */
     /** 管线创建记账：次数与主机耗时。进世界那几帧的秒级卡顿多半在这里。 */
     /** map() 次数：区块网格上传走这条，进世界时每帧可能上千次。 */
+    /** 上传路径的形状：这些缓冲到底带不带 MAP 标志、能不能映射、是不是在通道内写的。 */
+    private static long uploadsMapWrite;
+    private static long uploadsHostVisible;
+    private static long uploadsOutsidePass;
+    private static long uploadsMinBytes = Long.MAX_VALUE;
+    private static long uploadsMaxBytes;
+    private static long uploadsMapWriteAtReport;
+    private static long uploadsHostVisibleAtReport;
+    private static long uploadsOutsidePassAtReport;
+
     /** 走 directWrites 直接写常驻映射的次数（与 copy= 此消彼长，用来判断这条路有没有真的生效）。 */
     private static long directWrites;
     private static long directWritesAtReport;
@@ -349,6 +359,15 @@ public final class LavaFlowFrameStats {
      * 直接证据——聚合统计在启动期会被基线吞掉，逐条打白名单式的慢项反而可靠。
      */
     public static void mapRecorded() { mapCalls++; }
+
+    /** 记一笔 writeToBuffer 的形状（是否 MAP_WRITE、能否映射、是否在通道外）。 */
+    public static void uploadShape(boolean mapWrite, boolean hostVisible, boolean outsidePass, long bytes) {
+        if (mapWrite) uploadsMapWrite++;
+        if (hostVisible) uploadsHostVisible++;
+        if (outsidePass) uploadsOutsidePass++;
+        if (bytes < uploadsMinBytes) uploadsMinBytes = bytes;
+        if (bytes > uploadsMaxBytes) uploadsMaxBytes = bytes;
+    }
 
     /** 一笔上传跳过了设备拷贝，直接写进常驻映射。 */
     public static void directWriteRecorded() { directWrites++; }
@@ -932,6 +951,12 @@ public final class LavaFlowFrameStats {
                 vertexBindCallsPerFrame, vertexRebindRatio, indexBindsPerFrame, indexBindCallsPerFrame,
                 indexRebindRatio, pushesPerFrame, uniformChangesPerFrame));
         long directSince = directWrites - directWritesAtReport;
+        long shapeSpace = uploadsMapWrite - uploadsMapWriteAtReport;
+        long shapeHost = uploadsHostVisible - uploadsHostVisibleAtReport;
+        long shapeOut = uploadsOutsidePass - uploadsOutsidePassAtReport;
+        uploadsMapWriteAtReport = uploadsMapWrite;
+        uploadsHostVisibleAtReport = uploadsHostVisible;
+        uploadsOutsidePassAtReport = uploadsOutsidePass;
         directWritesAtReport = directWrites;
         StringBuilder sync = new StringBuilder("[lavaflow:sync] ").append(String.format(
                 "barriers=%.1f (image=%.1f buf=%.1f mem=%.1f) copy=%.1f",
@@ -941,6 +966,12 @@ public final class LavaFlowFrameStats {
         if (directSince != 0) {
             sync.append(String.format(" direct=%.1f",
                     framesSince == 0 ? 0.0 : (double) directSince / framesSince));
+        }
+        if (shapeSpace + shapeHost + shapeOut > 0) {
+            double per = framesSince == 0 ? 0 : 1.0 / framesSince;
+            sync.append(String.format(" upShape=mapWrite%.1f/host%.1f/out%.1f/min%d/max%d",
+                    shapeSpace * per, shapeHost * per, shapeOut * per,
+                    uploadsMinBytes == Long.MAX_VALUE ? 0 : uploadsMinBytes, uploadsMaxBytes));
         }
         sync.append(String.format(" submits=%.1f up=%.1f upKB=%.0f"
                         + " resume=%.1f/%.1f merge=%.2f tmem=%.1fMB(m%d)/%.1fMB(g%d)",

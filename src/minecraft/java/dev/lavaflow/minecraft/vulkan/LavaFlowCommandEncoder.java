@@ -944,6 +944,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         // 常驻映射，省掉 staging → vkCmdCopyBuffer → 全局屏障这三步。只在通道外可行，
         // 通道内写常驻内存虽然不犯 Vulkan 的规，但同一块区域可能正被本帧更早的绘读取，
         // 那种情况留给默认路径（拷贝 + WAR 屏障）。
+        if (destination.buffer() instanceof LavaFlowGpuBuffer shape) {
+            LavaFlowFrameStats.uploadShape((shape.usage() & GpuBuffer.USAGE_MAP_WRITE) != 0,
+                    shape.hostVisible(), !renderPassOpen, size);
+        }
         if (LavaFlowSync.DIRECT_WRITES && !renderPassOpen
                 && destination.buffer() instanceof LavaFlowGpuBuffer mapped
                 && (mapped.usage() & GpuBuffer.USAGE_MAP_WRITE) != 0
