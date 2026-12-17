@@ -934,13 +934,16 @@ public final class LavaFlowFrameStats {
         long directSince = directWrites - directWritesAtReport;
         directWritesAtReport = directWrites;
         StringBuilder sync = new StringBuilder("[lavaflow:sync] ").append(String.format(
-                "barriers=%.1f (image=%.1f buf=%.1f mem=%.1f) copy=%.1f"
-                        + (directSince == 0 ? "" : " direct=%.1f")
-                        + " submits=%.1f up=%.1f upKB=%.0f"
-                        + " resume=%.1f/%.1f merge=%.2f tmem=%.1fMB(m%d)/%.1fMB(g%d)", barriersPerFrame,
-                imagePerFrame, bufferPerFrame, memoryPerFrame,
-                copyBarriersPerFrame,
-                directSince == 0 ? 0.0 : (framesSince == 0 ? 0.0 : (double) directSince / framesSince),
+                "barriers=%.1f (image=%.1f buf=%.1f mem=%.1f) copy=%.1f",
+                barriersPerFrame, imagePerFrame, bufferPerFrame, memoryPerFrame, copyBarriersPerFrame));
+        // direct 只在真的发生时出现。这里单独拼一段，不把它塞进上面那条格式串——
+        // 条件占位符和固定参数列表混在一起，参数就会整体错位（%d 收到 Double，启动即崩）。
+        if (directSince != 0) {
+            sync.append(String.format(" direct=%.1f",
+                    framesSince == 0 ? 0.0 : (double) directSince / framesSince));
+        }
+        sync.append(String.format(" submits=%.1f up=%.1f upKB=%.0f"
+                        + " resume=%.1f/%.1f merge=%.2f tmem=%.1fMB(m%d)/%.1fMB(g%d)",
                 submitsPerFrame, uploadsPerFrame, uploadKbPerFrame,
                 resumePerFrame, passesPerFrameDiag, mergePerFrame,
                 tmemMappedBytesAtReport / 1048576.0, tmemMappedBlocksAtReport,
