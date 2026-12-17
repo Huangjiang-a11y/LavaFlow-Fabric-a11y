@@ -130,6 +130,9 @@ public final class LavaFlowFrameStats {
     /** 上传侧记账：调用次数、字节数、主机侧耗时（进入世界那一阵的卡顿要先分清是不是这里）。 */
     /** 管线创建记账：次数与主机耗时。进世界那几帧的秒级卡顿多半在这里。 */
     /** map() 次数：区块网格上传走这条，进世界时每帧可能上千次。 */
+    /** 走 directWrites 直接写常驻映射的次数（与 copy= 此消彼长，用来判断这条路有没有真的生效）。 */
+    private static long directWrites;
+    private static long directWritesAtReport;
     private static long mapCalls;
     private static long mapCallsAtReport;
 
@@ -346,6 +349,9 @@ public final class LavaFlowFrameStats {
      * 直接证据——聚合统计在启动期会被基线吞掉，逐条打白名单式的慢项反而可靠。
      */
     public static void mapRecorded() { mapCalls++; }
+
+    /** 一笔上传跳过了设备拷贝，直接写进常驻映射。 */
+    public static void directWriteRecorded() { directWrites++; }
 
     public static void pipelineCreated(String name, long nanos) {
         pipelinesCreated++;
@@ -925,11 +931,17 @@ public final class LavaFlowFrameStats {
                 bindsPerFrame, rebindRatio, bindRecordsPerFrame, vertexBindsPerFrame,
                 vertexBindCallsPerFrame, vertexRebindRatio, indexBindsPerFrame, indexBindCallsPerFrame,
                 indexRebindRatio, pushesPerFrame, uniformChangesPerFrame));
+        long directSince = directWrites - directWritesAtReport;
+        directWritesAtReport = directWrites;
         StringBuilder sync = new StringBuilder("[lavaflow:sync] ").append(String.format(
-                "barriers=%.1f (image=%.1f buf=%.1f mem=%.1f) copy=%.1f submits=%.1f up=%.1f upKB=%.0f"
+                "barriers=%.1f (image=%.1f buf=%.1f mem=%.1f) copy=%.1f"
+                        + (directSince == 0 ? "" : " direct=%.1f")
+                        + " submits=%.1f up=%.1f upKB=%.0f"
                         + " resume=%.1f/%.1f merge=%.2f tmem=%.1fMB(m%d)/%.1fMB(g%d)", barriersPerFrame,
                 imagePerFrame, bufferPerFrame, memoryPerFrame,
-                copyBarriersPerFrame, submitsPerFrame, uploadsPerFrame, uploadKbPerFrame,
+                copyBarriersPerFrame,
+                directSince == 0 ? 0.0 : (framesSince == 0 ? 0.0 : (double) directSince / framesSince),
+                submitsPerFrame, uploadsPerFrame, uploadKbPerFrame,
                 resumePerFrame, passesPerFrameDiag, mergePerFrame,
                 tmemMappedBytesAtReport / 1048576.0, tmemMappedBlocksAtReport,
                 tmemGpuBytesAtReport / 1048576.0, tmemGpuBlocksAtReport));

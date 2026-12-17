@@ -940,6 +940,18 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             // 字节已经落在 GPU 读的同一块内存里，主机副本为准；没有设备拷贝，也就没有要等的 TRANSFER。
             return;
         }
+        // -Dlavaflow.directWrites=true：MAP_WRITE 的缓冲（uniform / 间接参数这类小段）直接写进
+        // 常驻映射，省掉 staging → vkCmdCopyBuffer → 全局屏障这三步。只在通道外可行，
+        // 通道内写常驻内存虽然不犯 Vulkan 的规，但同一块区域可能正被本帧更早的绘读取，
+        // 那种情况留给默认路径（拷贝 + WAR 屏障）。
+        if (LavaFlowSync.DIRECT_WRITES && !renderPassOpen
+                && destination.buffer() instanceof LavaFlowGpuBuffer mapped
+                && (mapped.usage() & GpuBuffer.USAGE_MAP_WRITE) != 0
+                && mapped.writeMappedIfAvailable(destination.offset(), source)) {
+            LavaFlowFrameStats.bufferUploaded(size);
+            LavaFlowFrameStats.directWriteRecorded();
+            return;
+        }
         // 自检交给 copyToBuffer 那一侧做：它读的是暂存区里即将被拷走的同一段字节。以前两头都扫，
         // 同一份顶点数据每笔上传被解析两遍，而区块网格的上传正在热路径上。
         LavaFlowFrameStats.bufferUploaded(size);
