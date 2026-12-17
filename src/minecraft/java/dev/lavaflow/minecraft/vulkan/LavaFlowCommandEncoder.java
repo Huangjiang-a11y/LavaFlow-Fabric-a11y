@@ -1038,6 +1038,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         copyTextureToBuffer(source, target, offset, callback, mip, 0, 0, source.getWidth(mip), source.getHeight(mip));
     }
     @Override public void copyTextureToBuffer(GpuTexture source, GpuBuffer target, long offset, Runnable callback, int mip, int x, int y, int width, int height) {
+        closeDeferredPass();
         flushBufferWriteBarrier();
         LavaFlowGpuTexture texture = texture(source);
         boolean keepLayout = LavaFlowVk.clearGen() && texture.layout() == VK_IMAGE_LAYOUT_GENERAL;
@@ -1057,6 +1058,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         if (callback != null) device.afterSubmit(callback);
     }
     @Override public void copyTextureToTexture(GpuTexture source, GpuTexture target, int mip, int targetX, int targetY, int sourceX, int sourceY, int width, int height) {
+        closeDeferredPass();
         flushBufferWriteBarrier();
         LavaFlowGpuTexture src = texture(source), dst = texture(target);
         transition(src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); transition(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
