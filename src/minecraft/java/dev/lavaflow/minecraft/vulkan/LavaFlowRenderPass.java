@@ -928,8 +928,10 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         legacyFramebuffer = framebuffer;
         RenderPass.RenderArea area = descriptor.renderArea();
         if (!resume) {
+            // hasClears：这一份要清屏时不能续录上一份——清屏值是在 begin 里给的，
+            // 续录等于把这次清屏吞掉（26.3 早就带这条判据，26.4/26.2 之前漏了）。
             if (encoder.resumeIntoPass(false, beginRenderPass, framebuffer,
-                    area.x(), area.y(), area.width(), area.height(), passLabel())) {
+                    area.x(), area.y(), area.width(), area.height(), passLabel(), hasClears)) {
                 return;
             }
             encoder.noteMergeCandidate(false, beginRenderPass, framebuffer,
