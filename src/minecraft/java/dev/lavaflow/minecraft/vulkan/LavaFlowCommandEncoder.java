@@ -67,7 +67,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     // 也要在白名单里（26.3/26.4 认前后任意一方）。
     // -Dlavaflow.passMergeLabels= 可覆盖（显式空 = 不合并），-Dlavaflow.noPassMerge=true 全关。
     private static final java.util.Set<String> MERGEABLE =
-            parseMergeableLabels("Sky_disc,Sky_sun,Sky_moon,Post pass minecraft:blur/5,GUI after blur");
+            parseMergeableLabels("Sky_disc,Sky_sun,Sky_moon,Section_layers_for_opaque,Post_pass_minecraft:blur/5,GUI_after_blur");
 
     private boolean renderPassOpen;
     /** 有缓冲被拷贝写过、但还没发屏障。 */
