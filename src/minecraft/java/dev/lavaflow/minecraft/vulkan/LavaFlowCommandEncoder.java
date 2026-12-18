@@ -142,10 +142,17 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             out.add(t.replace('_', ' '));
             out.add(t.replace('_', ' ').replace("\\", ""));
         }
+        java.util.Set<String> res = java.util.Collections.unmodifiableSet(out);
         if (LavaFlowLog.MERGE_CANDIDATES) {
-            System.err.println("[lavaflow:merge] 白名单解析=" + out);
+            StringBuilder hs = new StringBuilder();
+            for (String e : res) {
+                hs.append(e.length()).append('@').append(e.hashCode()).append(' ')
+                        .append(e.contains(":") ? "COLON " : "").append(e.contains("_") ? "UNDER " : "");
+            }
+            System.err.println("[lavaflow:merge] set id=" + System.identityHashCode(res)
+                    + " n=" + res.size() + " " + hs.toString().trim());
         }
-        return java.util.Set.copyOf(out);
+        return res;
     }
 
     private static boolean mergeable(String label) {
@@ -690,17 +697,16 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         if (!PASS_MERGE || dynamic || !allStored || !mergeable(label)) {
             if (LavaFlowLog.MERGE_CANDIDATES && mergeDeferNotes.add("skip:" + label)) {
                 boolean foundByScan = false;
-                StringBuilder all = new StringBuilder();
+                StringBuilder hs = new StringBuilder();
                 for (String s : MERGEABLE) {
                     if (s.equals(label)) foundByScan = true;
-                    all.append('<').append(s).append("|len=").append(s.length())
-                            .append("|h=").append(s.hashCode()).append('>');
+                    hs.append(s.length()).append('@').append(s.hashCode()).append(' ');
                 }
-                System.err.println("[lavaflow:merge-defer-skip] " + label + " noPassMerge=" + !PASS_MERGE
-                        + " dynamic=" + dynamic + " allStored=" + allStored + " whitelisted=" + mergeable(label)
-                        + " scan=" + foundByScan + " labelLen=" + label.length() + " labelHash=" + label.hashCode()
-                        + " setCls=" + MERGEABLE.getClass().getName()
-                        + " all=" + all);
+                System.err.println("[lavaflow:merge-defer-skip] " + label + " dyn=" + dynamic
+                        + " stored=" + allStored + " wl=" + mergeable(label)
+                        + " scan=" + foundByScan + " l=" + label.length() + "@" + label.hashCode()
+                        + " id=" + System.identityHashCode(MERGEABLE) + " n=" + MERGEABLE.size()
+                        + " " + hs.toString().trim());
             }
             endPassNow(); return false;
         }
