@@ -49,6 +49,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 String t = part.trim();
                 int cut = t.indexOf("-D");
                 if (cut > 0) t = t.substring(0, cut).trim();
+                if (t.startsWith("-D")) continue;   // 换行切开后残留的下一个 JVM 选项，不是标签
                 if (t.isEmpty()) continue;
                 out.add(t);
                 out.add(t.replace('_', ' '));
