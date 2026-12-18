@@ -131,6 +131,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         if (v == null)         if (LavaFlowLog.MERGE_CANDIDATES) {
             System.err.println("[lavaflow:merge] 白名单解析=" + out);
         }
+        if (LavaFlowLog.MERGE_CANDIDATES) {
+            System.err.println("[lavaflow:merge] 白名单解析=" + out);
+        }
 return java.util.Set.of(DEFAULT_MERGE_LABEL);
         if (v.isBlank()) return java.util.Set.of();
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
@@ -139,7 +142,9 @@ return java.util.Set.of(DEFAULT_MERGE_LABEL);
             // 两个参数（表现为 "Could not find or load main class before"）。用 _ 代空格
             // （+ 也认，兼容上一版写法）：
             //   -Dlavaflow.passMergeLabels=GUI_before_blur
-            String t = part.trim().replace('_', ' ').replace('+', ' ');
+            // 启动器可能把 / : 这类符号加上反斜杠再写进命令行（如 blur\/5），先去掉转义符
+            // 再比，否则白名单里永远匹配不上真实标签（26.3 真机 ca095ec 的症状）。
+            String t = part.trim().replace("\\", "").replace('_', ' ').replace('+', ' ');
             if (!t.isEmpty()) out.add(t);
         }
         return java.util.Set.copyOf(out);
