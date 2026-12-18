@@ -119,6 +119,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private long waitSemaphore;
     private long signalSemaphore;
     // 挂起未结束的通道（合并用）。这几项只在 closePassForMerge/resumeIntoPass/endPassNow 之间转手。
+    /** 已经打过日志的合并对，避免每帧刷屏。 */
+    private final java.util.Set<String> mergePairsLogged = new java.util.HashSet<>();
+
     private boolean pendingPassEnd;
     private boolean pendingPassDynamic;
     private long pendingRenderPass;
@@ -665,7 +668,16 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 && width == pendingW && height == pendingH && !nextHasClears
                 && MERGEABLE.contains(label)
                 && !label.equals(pendingLabel);
-        if (same) { pendingPassEnd = false; LavaFlowFrameStats.mergeTaken(); return true; }
+        if (same) {
+            pendingPassEnd = false;
+            LavaFlowFrameStats.mergeTaken();
+            String pair = pendingLabel + " -> " + label;
+            if (mergePairsLogged.add(pair)) {
+                System.err.println("[lavaflow:merge] " + pair
+                        + LavaFlowLog.t(" 合上（同一份通道内续画）", " merged (continued inside the same pass)"));
+            }
+            return true;
+        }
         if (LavaFlowLog.MERGE_CANDIDATES) {
             String why = dynamic != pendingPassDynamic ? "dynamic"
                     : renderPass != pendingRenderPass ? "renderPass"
