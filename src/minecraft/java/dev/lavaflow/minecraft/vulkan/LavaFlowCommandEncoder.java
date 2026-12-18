@@ -128,24 +128,22 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
 
     private static java.util.Set<String> parseMergeableLabels() {
         String v = System.getProperty("lavaflow.passMergeLabels");
-        if (v == null)         if (LavaFlowLog.MERGE_CANDIDATES) {
-            System.err.println("[lavaflow:merge] 白名单解析=" + out);
-        }
-        if (LavaFlowLog.MERGE_CANDIDATES) {
-            System.err.println("[lavaflow:merge] 白名单解析=" + out);
-        }
-return java.util.Set.of(DEFAULT_MERGE_LABEL);
+        if (v == null) return java.util.Set.of(DEFAULT_MERGE_LABEL);
         if (v.isBlank()) return java.util.Set.of();
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         for (String part : v.split(",")) {
-            // 标签里有空格（"GUI before blur"），而 JVM 参数按空格分词，直接写会被启动器拆成
-            // 两个参数（表现为 "Could not find or load main class before"）。用 _ 代空格
-            // （+ 也认，兼容上一版写法）：
-            //   -Dlavaflow.passMergeLabels=GUI_before_blur
-            // 启动器可能把 / : 这类符号加上反斜杠再写进命令行（如 blur\/5），先去掉转义符
-            // 再比，否则白名单里永远匹配不上真实标签（26.3 真机 ca095ec 的症状）。
-            String t = part.trim().replace("\\", "").replace('_', ' ').replace('+', ' ');
-            if (!t.isEmpty()) out.add(t);
+            String t = part.trim();
+            if (t.isEmpty()) continue;
+            // 同一个标签认几种写法：原样 / 去掉转义反斜杠 / 把 _ 当空格 / 两者都做。
+            // 命令行可能在 / : 这类符号前加反斜杠，也可能不加；标签本身也可能带下划线，
+            // 所以都收一份，contains 时任何写法都能命中。
+            out.add(t);
+            out.add(t.replace("\\", ""));
+            out.add(t.replace('_', ' '));
+            out.add(t.replace('_', ' ').replace("\\", ""));
+        }
+        if (LavaFlowLog.MERGE_CANDIDATES) {
+            System.err.println("[lavaflow:merge] 白名单解析=" + out);
         }
         return java.util.Set.copyOf(out);
     }
