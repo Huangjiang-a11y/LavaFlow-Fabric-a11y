@@ -38,10 +38,14 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
 
     private static java.util.Set<String> parseMergeableLabels(String fallback) {
         String v = System.getProperty("lavaflow.passMergeLabels", fallback);
-        if (v == null || v.isBlank()) return java.util.Set.of();
+        if (v == null || v.isBlank())         if (LavaFlowLog.MERGE_CANDIDATES) {
+            System.err.println("[lavaflow:merge] 白名单解析=" + out);
+        }
+return java.util.Set.of();
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         for (String part : v.split(",")) {
-            String t = part.trim();
+            // 启动器可能给 / : 加反斜杠，先去转义符再比。
+            String t = part.trim().replace("\\", "");
             if (t.isEmpty()) continue;
             out.add(t);
             // 26.2 自己的标签里有下划线（Sky_disc），所以 _ 不能一律当空格：原样收一份，
