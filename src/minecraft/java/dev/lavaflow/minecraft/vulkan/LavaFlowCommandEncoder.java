@@ -93,6 +93,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         return java.util.Set.copyOf(out);
     }
 
+    /** 已经打过日志的合并对，避免每帧刷屏。 */
+    private final java.util.Set<String> mergePairsLogged = new java.util.HashSet<>();
+
     private boolean pendingPassEnd;
     private boolean pendingPassDynamic;
     private long pendingRenderPass = -1;
@@ -655,7 +658,16 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 && width == pendingW && height == pendingH && !nextHasClears
                 && (MERGEABLE.contains(label) || MERGEABLE.contains(pendingLabel))
                 && !label.equals(pendingLabel);
-        if (same) { pendingPassEnd = false; LavaFlowFrameStats.mergeTaken(); return true; }
+        if (same) {
+            pendingPassEnd = false;
+            LavaFlowFrameStats.mergeTaken();
+            String pair = pendingLabel + " -> " + label;
+            if (mergePairsLogged.add(pair)) {
+                System.err.println("[lavaflow:merge] " + pair
+                        + LavaFlowLog.t(" 合上（同一份通道内续画）", " merged (continued inside the same pass)"));
+            }
+            return true;
+        }
         if (LavaFlowLog.MERGE_CANDIDATES) {
             String why = dynamic != pendingPassDynamic ? "dynamic"
                     : renderPass != pendingRenderPass ? "renderPass"
