@@ -38,21 +38,21 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
 
     private static java.util.Set<String> parseMergeableLabels(String fallback) {
         String v = System.getProperty("lavaflow.passMergeLabels", fallback);
-        if (v == null || v.isBlank())         if (LavaFlowLog.MERGE_CANDIDATES) {
-            System.err.println("[lavaflow:merge] 白名单解析=" + out);
-        }
-return java.util.Set.of();
+        if (v == null || v.isBlank()) return java.util.Set.of();
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         for (String part : v.split(",")) {
-            // 启动器可能给 / : 加反斜杠，先去转义符再比。
-            String t = part.trim().replace("\\", "");
+            String t = part.trim();
             if (t.isEmpty()) continue;
+            // 同一个标签认几种写法：原样 / 去掉转义反斜杠 / 把 _ 当空格 / 两者都做。
+            // 命令行可能在 / : 这类符号前加反斜杠，也可能不加；标签本身也可能带下划线
+            // （26.2 的 Sky_disc），所以都收一份，contains 时任何写法都能命中。
             out.add(t);
-            // 26.2 自己的标签里有下划线（Sky_disc），所以 _ 不能一律当空格：原样收一份，
-            // 再把 _ 换成空格的版本也收一份（标签含空格时用 GUI_after_blur 这种写法照样命中）。
-            String spaced = t.replace('_', ' ');
-            if (!spaced.equals(t)) out.add(spaced);
-            out.add(t.replace('+', ' '));
+            out.add(t.replace("\\", ""));
+            out.add(t.replace('_', ' '));
+            out.add(t.replace('_', ' ').replace("\\", ""));
+        }
+        if (LavaFlowLog.MERGE_CANDIDATES) {
+            System.err.println("[lavaflow:merge] 白名单解析=" + out);
         }
         return java.util.Set.copyOf(out);
     }
