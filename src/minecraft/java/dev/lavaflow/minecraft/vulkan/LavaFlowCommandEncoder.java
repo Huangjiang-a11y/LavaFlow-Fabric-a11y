@@ -128,7 +128,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
 
     private static java.util.Set<String> parseMergeableLabels() {
         String v = System.getProperty("lavaflow.passMergeLabels");
-        if (v == null) return java.util.Set.of(DEFAULT_MERGE_LABEL);
+        if (v == null)         if (LavaFlowLog.MERGE_CANDIDATES) {
+            System.err.println("[lavaflow:merge] 白名单解析=" + out);
+        }
+return java.util.Set.of(DEFAULT_MERGE_LABEL);
         if (v.isBlank()) return java.util.Set.of();
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         for (String part : v.split(",")) {
