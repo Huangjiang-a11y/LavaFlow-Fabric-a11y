@@ -69,7 +69,11 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
 
     private static java.util.Set<String> parseMergeableLabels() {
         String v = System.getProperty("lavaflow.passMergeLabels");
-        if (v == null) return java.util.Set.of(DEFAULT_MERGE_LABEL);
+        // 真机实测（26.3，23b982c）：默认放两对——Sky -> Main（世界内每帧一次，Sky 的
+        // 整屏 load/store 省掉）与 blur/5 -> GUI after blur（界面模糊链最后一环）。
+        // Main -> Item in hand、Item in hand -> GUI before blur 形状上可合，但中间有布局转换，
+        // 白名单放进去也不生效，所以不写。
+        if (v == null) return java.util.Set.of("Sky", DEFAULT_MERGE_LABEL);
         if (v.isBlank()) return java.util.Set.of();
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         // 启动器把"JVM 参数"框里的多行合成一个 -D 时，换行会被带进属性值：真机 ca095ec/df68612
