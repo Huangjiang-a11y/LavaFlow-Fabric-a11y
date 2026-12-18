@@ -657,11 +657,11 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
 
     /** 下一份通道开始前问一句：能直接接着上一个通道画吗（不结束、不重开）。 */
     boolean resumeIntoPass(boolean dynamic, long renderPass, long framebuffer,
-                           int x, int y, int width, int height, String label) {
+                           int x, int y, int width, int height, String label, boolean nextHasClears) {
         if (!pendingPassEnd) return false;
         boolean same = dynamic == pendingPassDynamic && renderPass == pendingRenderPass
                 && framebuffer == pendingFramebuffer && x == pendingX && y == pendingY
-                && width == pendingW && height == pendingH
+                && width == pendingW && height == pendingH && !nextHasClears
                 && MERGEABLE.contains(label)
                 && !label.equals(pendingLabel);
         if (same) { pendingPassEnd = false; LavaFlowFrameStats.mergeTaken(); return true; }
@@ -670,6 +670,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                     : renderPass != pendingRenderPass ? "renderPass"
                     : framebuffer != pendingFramebuffer ? "framebuffer"
                     : (x != pendingX || y != pendingY || width != pendingW || height != pendingH) ? "area"
+                    : nextHasClears ? "clears"
                     : label.equals(pendingLabel) ? "same-label" : "whitelist(next)";
             if (mergeDeferNotes.add("resume-fail:" + why + ":" + pendingLabel + "->" + label)) {
                 System.err.println("[lavaflow:merge-skip] " + pendingLabel + " -> " + label + " 接不上：" + why);
