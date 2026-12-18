@@ -689,8 +689,15 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         lastMergeDynamic = dynamic; lastMergeStored = allStored;
         if (!PASS_MERGE || dynamic || !allStored || !mergeable(label)) {
             if (LavaFlowLog.MERGE_CANDIDATES && mergeDeferNotes.add("skip:" + label)) {
+                StringBuilder near = new StringBuilder();
+                for (String s : MERGEABLE) {
+                    if (s.contains("blur")) near.append('[').append(s).append("]len=").append(s.length())
+                            .append(" hash=").append(s.hashCode()).append(' ');
+                }
                 System.err.println("[lavaflow:merge-defer-skip] " + label + " noPassMerge=" + !PASS_MERGE
-                        + " dynamic=" + dynamic + " allStored=" + allStored + " whitelisted=" + mergeable(label));
+                        + " dynamic=" + dynamic + " allStored=" + allStored + " whitelisted=" + mergeable(label)
+                        + " labelLen=" + label.length() + " labelHash=" + label.hashCode()
+                        + " setSize=" + MERGEABLE.size() + " near=" + near);
             }
             endPassNow(); return false;
         }
