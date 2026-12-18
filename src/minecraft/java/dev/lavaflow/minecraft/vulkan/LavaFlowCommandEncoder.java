@@ -131,28 +131,24 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         if (v == null) return java.util.Set.of(DEFAULT_MERGE_LABEL);
         if (v.isBlank()) return java.util.Set.of();
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
-        for (String part : v.split(",")) {
-            String t = part.trim();
-            if (t.isEmpty()) continue;
-            // 同一个标签认几种写法：原样 / 去掉转义反斜杠 / 把 _ 当空格 / 两者都做。
-            // 命令行可能在 / : 这类符号前加反斜杠，也可能不加；标签本身也可能带下划线，
-            // 所以都收一份，contains 时任何写法都能命中。
-            out.add(t);
-            out.add(t.replace("\\", ""));
-            out.add(t.replace('_', ' '));
-            out.add(t.replace('_', ' ').replace("\\", ""));
-        }
-        java.util.Set<String> res = java.util.Collections.unmodifiableSet(out);
-        if (LavaFlowLog.MERGE_CANDIDATES) {
-            StringBuilder hs = new StringBuilder();
-            for (String e : res) {
-                hs.append(e.length()).append('@').append(e.hashCode()).append(' ')
-                        .append(e.contains(":") ? "COLON " : "").append(e.contains("_") ? "UNDER " : "");
+        // 启动器把"JVM 参数"框里的多行合成一个 -D 时，换行会被带进属性值：真机 ca095ec/df68612
+        // 的属性末尾是 "Post_pass_minecraft:blur/5\n-Dlavaflow.mergeCandidates=true"（长度 58，
+        // 哈希 1698157579），于是最后一项永远匹配不上、静默失效。所以先按行切，再按逗号切。
+        // 标签里可能有空格（"GUI before blur"），不能按空白切；下划线当空格另收一份。
+        for (String line : v.split("[\r\n]+")) {
+            for (String part : line.split(",")) {
+                String t = part.trim();
+                int cut = t.indexOf("-D");
+                if (cut > 0) t = t.substring(0, cut).trim();
+                if (t.isEmpty()) continue;
+                out.add(t);
+                out.add(t.replace('_', ' '));
             }
-            System.err.println("[lavaflow:merge] set id=" + System.identityHashCode(res)
-                    + " n=" + res.size() + " " + hs.toString().trim());
         }
-        return res;
+        if (LavaFlowLog.MERGE_CANDIDATES) {
+            System.err.println("[lavaflow:merge] 白名单 " + out.size() + " 条: " + out);
+        }
+        return java.util.Set.copyOf(out);
     }
 
     private static boolean mergeable(String label) {
@@ -696,17 +692,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         lastMergeDynamic = dynamic; lastMergeStored = allStored;
         if (!PASS_MERGE || dynamic || !allStored || !mergeable(label)) {
             if (LavaFlowLog.MERGE_CANDIDATES && mergeDeferNotes.add("skip:" + label)) {
-                boolean foundByScan = false;
-                StringBuilder hs = new StringBuilder();
-                for (String s : MERGEABLE) {
-                    if (s.equals(label)) foundByScan = true;
-                    hs.append(s.length()).append('@').append(s.hashCode()).append(' ');
-                }
-                System.err.println("[lavaflow:merge-defer-skip] " + label + " dyn=" + dynamic
-                        + " stored=" + allStored + " wl=" + mergeable(label)
-                        + " scan=" + foundByScan + " l=" + label.length() + "@" + label.hashCode()
-                        + " id=" + System.identityHashCode(MERGEABLE) + " n=" + MERGEABLE.size()
-                        + " " + hs.toString().trim());
+                System.err.println("[lavaflow:merge-defer-skip] " + label + " dyn=" + dynamic + " stored=" + allStored + " wl=" + mergeable(label));
             }
             endPassNow(); return false;
         }
