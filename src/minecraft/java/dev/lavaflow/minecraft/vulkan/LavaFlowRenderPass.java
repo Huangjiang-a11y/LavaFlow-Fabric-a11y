@@ -620,7 +620,9 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         // would put pipeline work between the tile load and the tile store this is meant to measure.
         timedPass = encoder.beginTimedPass(this::passLabel);
         // 合并挂起时判断"这次深度清能不能在本通道里做"要用它；没有深度附件时记 0，别留旧句柄。
-        encoder.noteDepthAttachment(depthView == null ? 0L : depthView.handle());
+        // 记的是深度**纹理**的句柄，不是视图：clearDepthTexture 拿到的是纹理，两边比的是同一个东西。
+        // 原来记的是视图句柄，texture.handle() == lastDepthAttachment 永远不成立，通道内清屏与推迟清屏都失效。
+        encoder.noteDepthAttachment(depthView == null ? 0L : depthView.texture().handle());
         try (MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
             if (context.dynamicRendering() && renderPass == 0) beginDynamic(stack, false);
             else beginLegacy(stack, false);
