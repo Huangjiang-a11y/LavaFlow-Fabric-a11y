@@ -1052,6 +1052,9 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     // 编译超过 50ms），但代价只是一个 160KB 文件，对"把编译推迟到首次绘制"的驱动有用，所以默认开。
     private long pipelineCache = NULL;
     private java.nio.file.Path pipelineCacheFile;
+    /** 上次存盘时的缓存字节数与时刻：只有新管线编出来才写盘，30 秒节流。 */
+    private long pipelineCacheSavedBytes;
+    private long pipelineCacheLastSaveNanos;
 
     long pipelineCache() { return pipelineCache; }
 
@@ -1103,6 +1106,8 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 byte[] out = new byte[bytes];
                 data.get(out);
                 java.nio.file.Files.write(pipelineCacheFile, out);
+                pipelineCacheSavedBytes = bytes;
+                pipelineCacheLastSaveNanos = System.nanoTime();
                 System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
                         "[cache] " + LavaFlowLog.t("管线缓存已存回磁盘：", "pipeline cache saved to disk: ")
                                 + bytes + LavaFlowLog.t(" 字节", " bytes"));
@@ -1113,6 +1118,24 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             System.getLogger("LavaFlow").log(System.Logger.Level.WARNING,
                     "[cache] " + LavaFlowLog.t("管线缓存存盘失败：", "pipeline cache save failed: ") + failure);
         }
+    }
+
+    /**
+     * 管线缓存自动存盘。只在渲染线程上调：vkGetPipelineCacheData 与 vkCreateGraphicsPipelines
+     * 碰的是同一份缓存，规范要求外部同步。原来只在 close() 里存，安卓上进程被系统杀掉时那一批新编译的管线
+     * 就直接丢了；这里 30 秒节流、字节数变过才写。-Dlavaflow.pipelineCacheAutosave=false 可关。
+     */
+    void maybeSavePipelineCache() {
+        if (pipelineCache == NULL || pipelineCacheFile == null) return;
+        if (!Boolean.parseBoolean(System.getProperty("lavaflow.pipelineCacheAutosave", "true"))) return;
+        if (System.nanoTime() - pipelineCacheLastSaveNanos < 30_000_000_000L) return;
+        try (MemoryStack stack = stackPush()) {
+            PointerBuffer size = stack.mallocPointer(1);
+            if (vkGetPipelineCacheData(device, pipelineCache, size, null) != VK_SUCCESS) return;
+            pipelineCacheLastSaveNanos = System.nanoTime();
+            if (size.get(0) <= 0 || size.get(0) == pipelineCacheSavedBytes) return;
+        }
+        savePipelineCache();
     }
 
     @Override public void close() {
