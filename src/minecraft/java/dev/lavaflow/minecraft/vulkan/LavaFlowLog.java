@@ -37,7 +37,15 @@ public final class LavaFlowLog {
     /** 放行逐通道原始行（默认只在五秒汇总里给聚合结果）。 */
     static final boolean PASS_RAW = Boolean.getBoolean("lavaflow.logPassRaw");
     /** -Dlavaflow.mergeCandidates=true 才报通道合并候选对；与 26.4 同名同义，默认关。 */
-    static final boolean MERGE_CANDIDATES = Boolean.getBoolean("lavaflow.mergeCandidates");
+    // 启动器会把多行 JVM 参数里的换行拼进同一个 -D 的值（真机 16:48：attachmentGeneral 的值末尾
+    // 拖着 "\n-Dlavaflow.mergeCandidates=true"），Boolean.getBoolean 只认整值 "true" 就静默失效。
+    // 这里按"值里出现 true"判：跟 passMergeLabels 解析里那段防换行的处理同义。
+    static final boolean MERGE_CANDIDATES = flag("lavaflow.mergeCandidates");
+
+    private static boolean flag(String key) {
+        String v = System.getProperty(key);
+        return v != null && v.toLowerCase(java.util.Locale.ROOT).contains("true");
+    }
 
     /** 日志语言：中文或英文，缺省英文。-Dlavaflow.lang=zh|zh_cn|en，其次 user.language。 */
     private static final boolean CHINESE = detectChinese();
