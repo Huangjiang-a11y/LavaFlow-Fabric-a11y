@@ -66,8 +66,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     // 注意 26.2 的 resumeIntoPass 只认"下一份"在不在白名单里，所以那一对的下一份 GUI after blur
     // 也要在白名单里（26.3/26.4 认前后任意一方）。
     // -Dlavaflow.passMergeLabels= 可覆盖（显式空 = 不合并），-Dlavaflow.noPassMerge=true 全关。
+    // 12-19 真机：Immediate draw with minecraft:pipeline/entity_translucent -> Blit render target 每帧相邻、可合；
+    // 26.2 的 resumeIntoPass 只认"下一份"在白名单里，所以 Blit_render_target 必须一起进默认。
     private static final java.util.Set<String> MERGEABLE =
-            parseMergeableLabels("Sky_disc,Sky_sun,Sky_moon,Section_layers_for_opaque,Post_pass_minecraft:blur/5,GUI_after_blur");
+            parseMergeableLabels("Sky_disc,Sky_sun,Sky_moon,Section_layers_for_opaque,Immediate_draw_with_minecraft:pipeline/entity_translucent,Blit_render_target,Post_pass_minecraft:blur/5,GUI_after_blur");
 
     private boolean renderPassOpen;
     /** 有缓冲被拷贝写过、但还没发屏障。 */
