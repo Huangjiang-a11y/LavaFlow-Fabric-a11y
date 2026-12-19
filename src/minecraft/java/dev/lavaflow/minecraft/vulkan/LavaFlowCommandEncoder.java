@@ -475,6 +475,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             check(vkQueueSubmit(context.graphicsQueue(), submit, slot.fence), "vkQueueSubmit");
         }
         LavaFlowFrameStats.workSubmitted();
+        // 管线缓存自动存盘（渲染线程，节流在上下文里）：避免进程被杀时丢掉这次新编的管线。
+        context.maybeSavePipelineCache();
         slot.batch = device.detachSubmitBatch(transientMemory.retire());
         slot.serial = recordingSerial++;
         slot.inFlight = true;
