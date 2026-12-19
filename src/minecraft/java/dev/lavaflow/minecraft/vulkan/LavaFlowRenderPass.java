@@ -501,7 +501,8 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
                 .renderPass(beginRenderPass).framebuffer(framebuffer).pClearValues(clearValues);
         begin.renderArea().offset().set(area.x(), area.y());
         begin.renderArea().extent().set(area.width(), area.height());
-        if (depthView != null) encoder.noteDepthAttachment(depthView.handle());
+        // 没有深度附件时记 0：留旧句柄会让"挂起通道里清深度"和推迟清屏判到上一份通道的图上。
+        encoder.noteDepthAttachment(depthView != null ? depthView.handle() : 0L);
         vkCmdBeginRenderPass(encoder.commandBuffer(), begin, VK_SUBPASS_CONTENTS_INLINE);
         if (!resume && depthView != null) {
             Double pendingDepth = encoder.takePendingDepthClear(depthView.texture());
