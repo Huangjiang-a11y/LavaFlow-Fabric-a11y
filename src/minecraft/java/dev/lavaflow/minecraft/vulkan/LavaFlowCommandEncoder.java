@@ -924,6 +924,18 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             clearDepthInsidePendingPass(texture, value);
             return;
         }
+        if (LavaFlowLog.MERGE_CANDIDATES) {
+            LavaFlowLog.mergeOnce("[lavaflow:merge-miss] 深度清屏 " + texture.getLabel() + " 不收挂起合并："
+                    + (!MERGE_ACROSS_DEPTH_CLEAR ? "开关关"
+                    : !pendingPassEnd ? "没有挂起通道"
+                    : pendingPassDynamic ? "挂起的是动态渲染通道"
+                    : lastDepthAttachment == 0L ? "挂起通道没有深度附件"
+                    : texture.handle() != lastDepthAttachment
+                            ? "不是挂起通道的深度（0x" + Long.toHexString(texture.handle())
+                                    + " vs 0x" + Long.toHexString(lastDepthAttachment) + "）"
+                    : "渲染区域 " + pendingW + "x" + pendingH + " 不等于深度图 "
+                            + texture.getWidth(0) + "x" + texture.getHeight(0)));
+        }
         closeDeferredPass("clearDepthTexture");
         // 能当渲染目标的深度图（主深度就是）一律推迟到它那个通道开头就地清：
         // legacy 通道是 DONT_CARE + vkCmdClearAttachments，动态渲染是 loadOp，两种都省掉
