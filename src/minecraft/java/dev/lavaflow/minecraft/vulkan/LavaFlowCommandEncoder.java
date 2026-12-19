@@ -56,7 +56,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             }
         }
         if (LavaFlowLog.MERGE_CANDIDATES) {
-            System.err.println("[lavaflow:merge] 白名单 " + out.size() + " 条: " + out);
+            LavaFlowLog.mergeOnce("[lavaflow:merge] 白名单 " + out.size() + " 条: " + out);
         }
         return java.util.Set.copyOf(out);
     }
@@ -633,13 +633,13 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         lastMergeDynamic = dynamic;
         if (!PASS_MERGE || dynamic || !mergeable(label)) {
             if (LavaFlowLog.MERGE_CANDIDATES && mergeDeferNotes.add("skip:" + label)) {
-                System.err.println("[lavaflow:merge-defer-skip] " + label + " noPassMerge=" + !PASS_MERGE
+                LavaFlowLog.mergeOnce("[lavaflow:merge-defer-skip] " + label + " noPassMerge=" + !PASS_MERGE
                         + " dynamic=" + dynamic + " whitelisted=" + mergeable(label));
             }
             endPassNow(); return false;
         }
         if (LavaFlowLog.MERGE_CANDIDATES && mergeDeferNotes.add("defer:" + label)) {
-            System.err.println("[lavaflow:merge-defer] " + label + " 结束时先不结束（等下一份同附件通道）");
+            LavaFlowLog.mergeOnce("[lavaflow:merge-defer] " + label + " 结束时先不结束（等下一份同附件通道）");
         }
         pendingPassEnd = true;
         pendingPassDynamic = dynamic;
@@ -659,7 +659,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 || label.equals(lastMergeLabel) || mergeable(label)) return;
         String pair = lastMergeLabel + "->" + label;
         if (mergeCandidatesReported.add(pair)) {
-            System.err.println("[lavaflow:merge-candidate] " + pair
+            LavaFlowLog.mergeOnce("[lavaflow:merge-candidate] " + pair
                     + LavaFlowLog.t(" 同附件同区域、下一份无清屏（仅形状上可合；"
                             + "下一份若采样上一份写过的附件，合了会被采样交接立刻拆开，等于白合）",
                             " shares attachments and area, next pass has no clears;"
@@ -681,7 +681,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             LavaFlowFrameStats.mergeTaken();
             String pair = pendingLabel + " -> " + label;
             if (mergePairsLogged.add(pair)) {
-                System.err.println("[lavaflow:merge] " + pair
+                LavaFlowLog.mergeOnce("[lavaflow:merge] " + pair
                         + LavaFlowLog.t(" 合上（同一份通道内续画）", " merged (continued inside the same pass)"));
             }
             return true;
@@ -694,7 +694,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                     : nextHasClears ? "clears"
                     : label.equals(pendingLabel) ? "same-label" : "whitelist(next)";
             if (mergeDeferNotes.add("resume-fail:" + why + ":" + pendingLabel + "->" + label)) {
-                System.err.println("[lavaflow:merge-skip] " + pendingLabel + " -> " + label + " 接不上：" + why);
+                LavaFlowLog.mergeOnce("[lavaflow:merge-skip] " + pendingLabel + " -> " + label + " 接不上：" + why);
             }
         }
         // 不能先清 pendingPassEnd 再调 endPassNow：它开头就检查该标志（26.4 ac388e0 同源 bug）。
@@ -710,7 +710,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     /** 通道外限定命令（拷贝、清屏、写时间戳）录之前先收掉挂起的通道，否则会落进开着的通道。 */
     private void closeDeferredPass(String op) {
         if (pendingPassEnd && LavaFlowLog.MERGE_CANDIDATES) {
-            System.err.println("[lavaflow:merge-kill] 挂起的 " + pendingLabel + " 被 " + op + " 收掉");
+            LavaFlowLog.mergeOnce("[lavaflow:merge-kill] 挂起的 " + pendingLabel + " 被 " + op + " 收掉");
         }
         if (pendingPassEnd) endPassNow();
     }
@@ -761,7 +761,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 pendingTransitionsOut.remove(i);
                 texture.layout(sourceLayout);
                 if (LavaFlowLog.MERGE_CANDIDATES) {
-                    System.err.println("[lavaflow:merge-cancel] " + texture.getLabel() + " "
+                    LavaFlowLog.mergeOnce("[lavaflow:merge-cancel] " + texture.getLabel() + " "
                             + layoutName(sourceLayout) + "->" + layoutName(targetLayout)
                             + " 与排队中的反向转换互相抵消（不发屏障）");
                 }
@@ -810,7 +810,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                         .append(layoutName(pending.sourceLayout)).append("->")
                         .append(layoutName(pending.targetLayout));
             }
-            System.err.println("[lavaflow:merge-kill] 挂起的 " + pendingLabel
+            LavaFlowLog.mergeOnce("[lavaflow:merge-kill] 挂起的 " + pendingLabel
                     + " 被通道外转换收掉（否则就该等下一份同附件通道）: " + killer);
         }
         // 真要发通道外屏障了：挂起通道先结束（vkCmdPipelineBarrier 在通道内只对子依赖超集合法，
@@ -999,7 +999,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         depthClearPassEpoch = renderPassEpoch;
         depthDebug("in-pass clear (merge kept) handle=" + Long.toHexString(texture.handle()) + " value=" + value);
         if (LavaFlowLog.MERGE_CANDIDATES && mergeKeepNotes.add("keep:" + pendingLabel)) {
-            System.err.println("[lavaflow:merge-keep] 挂起的 " + pendingLabel + " 的深度清屏改为通道内清，合并不收");
+            LavaFlowLog.mergeOnce("[lavaflow:merge-keep] 挂起的 " + pendingLabel + " 的深度清屏改为通道内清，合并不收");
         }
     }
 
