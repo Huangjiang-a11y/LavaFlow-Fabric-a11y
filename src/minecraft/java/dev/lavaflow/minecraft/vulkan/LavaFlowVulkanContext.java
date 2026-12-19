@@ -971,6 +971,15 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 return t;
             });
 
+    /** 等后台写盘把排队的活干完（close 时用：数据已在渲染线程取出，只等文件落地）。 */
+    private static void flushPipelineCacheWriter() {
+        try {
+            PIPELINE_CACHE_WRITER.submit(() -> { }).get(2, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Throwable ignored) {
+            // 等不到也照常退出：缓存只影响下次复用速度，不影响正确性。
+        }
+    }
+
     long pipelineCache() { return pipelineCache; }
 
     private void createPipelineCache() {
@@ -1067,6 +1076,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
         if (device != null) vkDeviceWaitIdle(device);
         if (device != null && pipelineCache != NULL) {
             savePipelineCache();
+            flushPipelineCacheWriter();
             vkDestroyPipelineCache(device, pipelineCache, null);
             pipelineCache = NULL;
         }
