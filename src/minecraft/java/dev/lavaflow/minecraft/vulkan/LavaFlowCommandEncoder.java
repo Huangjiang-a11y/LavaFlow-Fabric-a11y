@@ -56,7 +56,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private boolean warBarrierDoneThisFrame;
     /**
      * 通道合并：机制与 26.2/26.4 同源，但白名单按 26.3 的真实通道名走运行期属性
-     * {@code -Dlavaflow.passMergeLabels=标签1,标签2}，默认空（不合并）。26.2 的 Sky_disc 等名字
+     * {@code -Dlavaflow.passMergeLabels=标签1,标签2}，默认是 Sky + 模糊链 + Immediate→Blit（见 parseMergeableLabels）。26.2 的 Sky_disc 等名字
      * 在 26.3 的 Minecraft 里不存在，照搬白名单等于死代码；候选对由 noteMergeCandidate 报出来再定。
      */
     private static final boolean PASS_MERGE = !Boolean.getBoolean("lavaflow.noPassMerge");
@@ -73,7 +73,11 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         // 整屏 load/store 省掉）与 blur/5 -> GUI after blur（界面模糊链最后一环）。
         // Main -> Item in hand、Item in hand -> GUI before blur 形状上可合，但中间有布局转换，
         // 白名单放进去也不生效，所以不写。
-        if (v == null) return java.util.Set.of("Sky", DEFAULT_MERGE_LABEL);
+        // 12-19 26.2 真机：Immediate draw with minecraft:pipeline/entity_translucent -> Blit render target
+        // 每帧相邻可合（该标签同时含空格与真下划线，此前 whiteli 比对永远对不上）。本支标签名未单独在真机验证，
+        // 但同属 26.x 的 pipeline 标签体系；若真机报 merge-candidate 名字不同，按报告改名即可。
+        if (v == null) return java.util.Set.of("Sky", DEFAULT_MERGE_LABEL,
+                "Immediate_draw_with_minecraft:pipeline/entity_translucent", "Blit_render_target");
         if (v.isBlank()) return java.util.Set.of();
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         // 启动器把"JVM 参数"框里的多行合成一个 -D 时，换行会被带进属性值：真机 ca095ec/df68612
