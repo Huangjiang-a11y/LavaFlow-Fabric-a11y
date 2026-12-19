@@ -128,9 +128,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
 
     private static java.util.Set<String> parseMergeableLabels() {
         String v = System.getProperty("lavaflow.passMergeLabels");
-        // 12-19：深度清屏不再打断合并后，Sky / Main / Item in hand 三份相邻同附件通道才值得进默认。
-        // 若真机报 merge-skip 说\"接不上\"，去掉对应标签即可。
-        if (v == null) return java.util.Set.of("Sky", "Main", "Item in hand", DEFAULT_MERGE_LABEL);
+        if (v == null) return java.util.Set.of(DEFAULT_MERGE_LABEL);
         if (v.isBlank()) return java.util.Set.of();
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         // 启动器把"JVM 参数"框里的多行合成一个 -D 时，换行会被带进属性值：真机 ca095ec/df68612
