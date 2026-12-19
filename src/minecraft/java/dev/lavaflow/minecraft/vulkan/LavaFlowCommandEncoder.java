@@ -740,8 +740,24 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             return;
         }
         // 通道外：入队等 flush。同一张图重复时要先把队发掉，链式转换必须保持先后。
-        for (PendingTransition pending : pendingTransitionsOut) {
-            if (pending.texture == texture) { flushPendingBarriersOut(); break; }
+        // 例外：如果这次要求正好回到队首那条的来源布局，两次都还没落地，可以互相抵消——否则会在两个
+        // 通道之间凭空多出一对屏障，而"通道外屏障"会把待合并的挂起通道收掉（flushPendingBarriersOut），
+        // 于是合并被一条根本不需要的往返转换挡死。
+        for (int i = 0; i < pendingTransitionsOut.size(); i++) {
+            PendingTransition pending = pendingTransitionsOut.get(i);
+            if (pending.texture != texture) continue;
+            if (pending.sourceLayout == targetLayout) {
+                pendingTransitionsOut.remove(i);
+                texture.layout(sourceLayout);
+                if (LavaFlowLog.MERGE_CANDIDATES) {
+                    System.err.println("[lavaflow:merge-cancel] " + texture.getLabel() + " "
+                            + layoutName(sourceLayout) + "->" + layoutName(targetLayout)
+                            + " 与排队中的反向转换互相抵消（不发屏障）");
+                }
+                return;
+            }
+            flushPendingBarriersOut();
+            break;
         }
         pendingTransitionsOut.add(new PendingTransition(texture, sourceLayout, targetLayout));
         texture.layout(targetLayout);
