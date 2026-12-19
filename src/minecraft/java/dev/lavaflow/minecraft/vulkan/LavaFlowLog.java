@@ -188,7 +188,7 @@ public final class LavaFlowLog {
         // 合并白名单和诊断表上界一样：不是布尔开关，但会改变行为，照实打出来（含已还原的空格）。
         String mergeLabels = System.getProperty("lavaflow.passMergeLabels");
         if (mergeLabels == null) {
-            line.append("；合并白名单(passMergeLabels)=默认(Post pass minecraft:blur/5)");
+            line.append("；合并白名单(passMergeLabels)=默认(Post pass minecraft:blur/5 + Immediate→Blit)");
         } else if (mergeLabels.isBlank()) {
             line.append("；合并白名单(passMergeLabels)=空（不合并）");
         } else {
