@@ -46,7 +46,15 @@ public final class LavaFlowLog {
      * 都默认关；真故障行（通道泄漏、结束通道失败、sync2 回退）不走这些开关。
      */
     static final boolean DEBUG_BINDS = Boolean.getBoolean("lavaflow.debugBinds");
-    static final boolean MERGE_CANDIDATES = Boolean.getBoolean("lavaflow.mergeCandidates");
+    // 启动器会把多行 JVM 参数里的换行拼进同一个 -D 的值（真机 16:48：attachmentGeneral 的值末尾
+    // 拖着 "\n-Dlavaflow.mergeCandidates=true"），Boolean.getBoolean 只认整值 "true" 就静默失效。
+    // 这里按"值里出现 true"判：跟 passMergeLabels 解析里那段防换行的处理同义。
+    static final boolean MERGE_CANDIDATES = flag("lavaflow.mergeCandidates");
+
+    private static boolean flag(String key) {
+        String v = System.getProperty(key);
+        return v != null && v.toLowerCase(java.util.Locale.ROOT).contains("true");
+    }
     static final boolean LOG_PACK = Boolean.getBoolean("lavaflow.logPack");
     /**
      * {@code -Dlavaflow.debugSubpasses=true}：多子通道通道结束时，打出"每个子通道里有哪几条管线、
