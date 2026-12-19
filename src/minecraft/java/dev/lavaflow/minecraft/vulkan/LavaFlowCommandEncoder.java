@@ -1119,6 +1119,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
      *               是主机写入还是纯拷贝。
      */
     private void copyToBuffer(GpuBufferSlice source, GpuBufferSlice destination, String origin) {
+        // 挂起的通道还没录 vkCmdEndRenderPass，vkCmdCopyBuffer 不许出现在渲染通道内（见上面
+        // closeDeferredPass 的注释：验证层会报，真机表现为 VK_ERROR_DEVICE_LOST）。97e1c1f
+        // 去掉这一句会把拷贝落进还开着的通道；合并救不回来可以再查挂起原因，非法录制不能留。
+        closeDeferredPass("copyToBuffer");
         if (source.length() > destination.length()) throw new IllegalArgumentException("Destination buffer slice is too small");
         if (!LavaFlowSync.NARROW_BARRIER && !LavaFlowSync.COPY_BARRIER_EAGER) {
             long sourceHandle = buffer(source).handle();
