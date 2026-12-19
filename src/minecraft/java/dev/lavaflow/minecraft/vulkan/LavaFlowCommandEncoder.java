@@ -771,8 +771,38 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     /**
      * 把通道外攒下的转换一次发完：同 (源阶段, 目的阶段) 的合成一条 vkCmdPipelineBarrier。
      */
+    /** 布局名，只给诊断行用——报告里出现裸整数（1000001002 之类）读不出含义。 */
+    private static String layoutName(int layout) {
+        return switch (layout) {
+            case 0 -> "UNDEFINED";
+            case 1 -> "GENERAL";
+            case 2 -> "COLOR_ATTACHMENT";
+            case 3 -> "DEPTH_STENCIL_ATTACHMENT";
+            case 4 -> "DEPTH_STENCIL_READ_ONLY";
+            case 5 -> "SHADER_READ_ONLY";
+            case 6 -> "TRANSFER_SRC";
+            case 7 -> "TRANSFER_DST";
+            case 1000001002 -> "PRESENT_SRC";
+            default -> Integer.toString(layout);
+        };
+    }
+
     void flushPendingBarriersOut() {
         if (pendingTransitionsOut.isEmpty()) return;
+        // 挂起通道（等下一份同附件通道续画）会被下面这句 endPassNow() 收掉，合并就此作废；而失败原因
+        // 从外面看只是"合并没发生"。-Dlavaflow.mergeCandidates=true 时把待合的那一份和被转换的纹理点名，
+        // 这是"雨天 Weather Effect 合不上"唯一能落地排查的读数。
+        if (pendingPassEnd && LavaFlowLog.MERGE_CANDIDATES) {
+            StringBuilder killer = new StringBuilder();
+            for (PendingTransition pending : pendingTransitionsOut) {
+                if (killer.length() > 0) killer.append(", ");
+                killer.append(pending.texture.getLabel()).append(' ')
+                        .append(layoutName(pending.sourceLayout)).append("->")
+                        .append(layoutName(pending.targetLayout));
+            }
+            System.err.println("[lavaflow:merge-kill] 挂起的 " + pendingLabel
+                    + " 被通道外转换收掉（否则就该等下一份同附件通道）: " + killer);
+        }
         // 真要发通道外屏障了：挂起通道先结束。空队列在上面直接返回，合并的下一份通道不受影响。
         endPassNow();
         java.util.LinkedHashMap<Long, java.util.List<PendingTransition>> groups = new java.util.LinkedHashMap<>();
