@@ -51,6 +51,16 @@ public final class LavaFlowLog {
     // 这里按"值里出现 true"判：跟 passMergeLabels 解析里那段防换行的处理同义。
     static final boolean MERGE_CANDIDATES = flag("lavaflow.mergeCandidates");
 
+    /** 合并诊断去重：同一行原因只打一次。-Dlavaflow.mergeCandidates=true 时才有输出。 */
+    private static final java.util.Set<String> MERGE_REPORTED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    public static void mergeOnce(String message) {
+        if (!MERGE_CANDIDATES) return;
+        if (MERGE_REPORTED.size() > 512) return;
+        if (!MERGE_REPORTED.add(message)) return;
+        System.err.println(message);
+    }
+
     private static boolean flag(String key) {
         String v = System.getProperty(key);
         return v != null && v.toLowerCase(java.util.Locale.ROOT).contains("true");
