@@ -759,7 +759,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             if (pending.texture != texture) continue;
             if (pending.sourceLayout == targetLayout) {
                 pendingTransitionsOut.remove(i);
-                texture.layout(sourceLayout);
+                // sourceLayout 来自 texture.layout()，已是上一条排队转换的目标布局（B）；
+                // 反向抵消后两次转换都没发，纹理实际仍是 A，必须写回本条排队的来源布局。
+                texture.layout(pending.sourceLayout);
                 if (LavaFlowLog.MERGE_CANDIDATES) {
                     LavaFlowLog.mergeOnce("[lavaflow:merge-cancel] " + texture.getLabel() + " "
                             + layoutName(sourceLayout) + "->" + layoutName(targetLayout)
