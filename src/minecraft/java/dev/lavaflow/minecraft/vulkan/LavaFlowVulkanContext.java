@@ -1055,6 +1055,17 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     /** 上次存盘时的缓存字节数与时刻：只有新管线编出来才写盘，30 秒节流。 */
     private long pipelineCacheSavedBytes;
     private long pipelineCacheLastSaveNanos;
+    /** -Dlavaflow.pipelineCacheAutosave=false 可关；每帧都要读，所以只查一次系统属性。 */
+    private static final boolean PIPELINE_CACHE_AUTOSAVE =
+            Boolean.parseBoolean(System.getProperty("lavaflow.pipelineCacheAutosave", "true"));
+    /** 存盘走后台单线程：vkGetPipelineCacheData 必须在渲染线程（与 vkCreateGraphicsPipelines 外部同步），
+     *  但 300KB 的写盘不必占着渲染线程。顺序执行，最后一次写盘生效。 */
+    private static final java.util.concurrent.ExecutorService PIPELINE_CACHE_WRITER =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "LavaFlow pipeline cache writer");
+                t.setDaemon(true);
+                return t;
+            });
 
     long pipelineCache() { return pipelineCache; }
 
@@ -1105,12 +1116,21 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 if (vkGetPipelineCacheData(device, pipelineCache, size, data) != VK_SUCCESS) return;
                 byte[] out = new byte[bytes];
                 data.get(out);
-                java.nio.file.Files.write(pipelineCacheFile, out);
                 pipelineCacheSavedBytes = bytes;
                 pipelineCacheLastSaveNanos = System.nanoTime();
-                System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
-                        "[cache] " + LavaFlowLog.t("管线缓存已存回磁盘：", "pipeline cache saved to disk: ")
-                                + bytes + LavaFlowLog.t(" 字节", " bytes"));
+                java.nio.file.Path target = pipelineCacheFile;
+                PIPELINE_CACHE_WRITER.execute(() -> {
+                    try {
+                        java.nio.file.Files.write(target, out);
+                        System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
+                                "[cache] " + LavaFlowLog.t("管线缓存已存回磁盘：", "pipeline cache saved to disk: ")
+                                        + out.length + LavaFlowLog.t(" 字节", " bytes"));
+                    } catch (Throwable writeFailure) {
+                        System.getLogger("LavaFlow").log(System.Logger.Level.WARNING,
+                                "[cache] " + LavaFlowLog.t("管线缓存写盘失败：", "pipeline cache write failed: ")
+                                        + writeFailure);
+                    }
+                });
             } finally {
                 MemoryUtil.memFree(data);
             }
@@ -1127,7 +1147,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
      */
     void maybeSavePipelineCache() {
         if (pipelineCache == NULL || pipelineCacheFile == null) return;
-        if (!Boolean.parseBoolean(System.getProperty("lavaflow.pipelineCacheAutosave", "true"))) return;
+        if (!PIPELINE_CACHE_AUTOSAVE) return;
         if (System.nanoTime() - pipelineCacheLastSaveNanos < 30_000_000_000L) return;
         try (MemoryStack stack = stackPush()) {
             PointerBuffer size = stack.mallocPointer(1);
