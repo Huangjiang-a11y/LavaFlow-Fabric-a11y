@@ -153,7 +153,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     }
 
     private static boolean mergeable(String label) {
-        return MERGEABLE.contains(label);
+        // 空格与下划线视为同一种分隔：有的通道标签同时含空格和真下划线
+        // （"Immediate draw with minecraft:pipeline/entity_translucent"），只在白名单存一种形态永远对不上。
+        return MERGEABLE.contains(label) || MERGEABLE.contains(label.replace(' ', '_'));
     }
 
     private boolean pendingPassEnd;
@@ -784,7 +786,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
      * 真机上表现为 vkWaitForFences 返回 VK_ERROR_DEVICE_LOST（2026-12-14 全量放开白名单时就是这样）。
      * 所以凡是不属于绘制的入口，开头先调这一句。
      */
-    private void closeDeferredPass() {
+    private void closeDeferredPass(String op) {
+        if (pendingPassEnd && LavaFlowLog.MERGE_CANDIDATES) {
+            System.err.println("[lavaflow:merge-kill] 挂起的 " + pendingLabel + " 被 " + op + " 收掉");
+        }
         if (pendingPassEnd) endPassNow();
     }
 
@@ -863,7 +868,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     }
 
     @Override public void clearColorTexture(GpuTexture gpuTexture, Vector4fc color) {
-        closeDeferredPass();
+        closeDeferredPass("clearColorTexture");
         LavaFlowGpuTexture texture = texture(gpuTexture);
         if (renderPassOpen && !warnedClearInsidePass) {
             warnedClearInsidePass = true;
@@ -897,7 +902,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         clearColorTexture(color, value); clearDepthTexture(depth, depthValue);
     }
     @Override public void clearDepthTexture(GpuTexture gpuTexture, double value) {
-        closeDeferredPass();
+        closeDeferredPass("clearDepthTexture");
         LavaFlowGpuTexture texture = texture(gpuTexture);
         // 能当渲染目标的深度图（主深度就是）一律推迟到它那个通道开头就地清：
         // legacy 通道是 DONT_CARE + vkCmdClearAttachments，动态渲染是 loadOp，两种都省掉
@@ -957,7 +962,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     }
 
     @Override public void clearStencilTexture(GpuTexture gpuTexture, byte value) {
-        closeDeferredPass();
+        closeDeferredPass("clearStencilTexture");
         LavaFlowGpuTexture texture = texture(gpuTexture);
         try (MemoryStack stack = stackPush()) {
             int previous = texture.effectiveLayout();
@@ -1031,7 +1036,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
      *               是主机写入还是纯拷贝。
      */
     private void copyToBuffer(GpuBufferSlice source, GpuBufferSlice destination, String origin) {
-        closeDeferredPass();
+        closeDeferredPass("copyToBuffer");
         if (source.length() > destination.length()) throw new IllegalArgumentException("Destination buffer slice is too small");
         if (!LavaFlowSync.NARROW_BARRIER && !LavaFlowSync.COPY_BARRIER_EAGER) {
             long sourceHandle = buffer(source).handle();
@@ -1105,7 +1110,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         copyBufferToTexture(staging, 0, 0, width, height, target, x, y, width, height, mip, layer);
     }
     @Override public void copyBufferToTexture(GpuBufferSlice source, int rowOffset, int imageOffset, int rowLength, int imageHeight, GpuTexture target, int x, int y, int width, int height, int mip, int layer) {
-        closeDeferredPass();
+        closeDeferredPass("copyBufferToTexture");
         flushBufferWriteBarrier();
         LavaFlowGpuTexture texture = texture(target);
         int dstLayout = LavaFlowVk.copyDstLayout();
@@ -1130,7 +1135,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     // a readback that needs to be waited on now goes through GpuFence (createFence), so there is nothing
     // left for the backend to notify. Only the rectangle form is still abstract.
     @Override public void copyTextureToBuffer(GpuTexture source, GpuBuffer target, long offset, int mip, int x, int y, int width, int height) {
-        closeDeferredPass();
+        closeDeferredPass("copyTextureToBuffer");
         flushBufferWriteBarrier();
         LavaFlowGpuTexture texture = texture(source);
         boolean keepLayout = LavaFlowVk.clearGen() && texture.effectiveLayout() == VK_IMAGE_LAYOUT_GENERAL;
@@ -1149,7 +1154,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         if (!keepLayout) restoreSampledLayout(texture);
     }
     @Override public void copyTextureToTexture(GpuTexture source, GpuTexture target, int mip, int targetX, int targetY, int sourceX, int sourceY, int width, int height) {
-        closeDeferredPass();
+        closeDeferredPass("copyTextureToTexture");
         flushBufferWriteBarrier();
         LavaFlowGpuTexture src = texture(source), dst = texture(target);
         transitionTo(src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); transitionTo(dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -1186,7 +1191,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         return serial <= completedSerial;
     }
     @Override public void writeTimestamp(GpuQueryPool pool, int index) {
-        closeDeferredPass();
+        closeDeferredPass("writeTimestamp");
         // Reset the query slot in the same command buffer before writing the timestamp.
         // Without this, the slot keeps its previous GPU tick across frames; on TBDR drivers
         // (Mali) that can be a smaller value than the next write after counter wrap-around,
