@@ -986,7 +986,10 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         // 而合并不被收掉，省掉一次"结束通道+重开通道"的边界。26.3 真机日志里 clearDepthTexture
         // 收掉挂起合并约 2000 次/5s，是合并最大的杀手（Main / Item in hand / GUI before blur 各一份）。
         if (MERGE_ACROSS_DEPTH_CLEAR && pendingPassEnd && !pendingPassDynamic && lastDepthAttachment != 0L
-                && texture.handle() == lastDepthAttachment) {
+                && texture.handle() == lastDepthAttachment
+                // 清屏语义是整张深度图：挂起通道的渲染区域必须正好覆盖它，否则被裁掉的部分会留旧值。
+                && pendingX == 0 && pendingY == 0
+                && pendingW == texture.getWidth(0) && pendingH == texture.getHeight(0)) {
             clearDepthInsidePendingPass(texture, value);
             return;
         }
