@@ -159,6 +159,14 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     }
 
     private boolean pendingPassEnd;
+    /** 上一次当深度附件用的纹理句柄；0 表示那份通道没有深度附件。 */
+    private long lastDepthAttachment;
+    private final java.util.Set<String> mergeKeepNotes = new java.util.HashSet<>();
+    /** -Dlavaflow.noMergeAcrossDepthClear=true 退回旧路径（深度清屏收掉挂起合并）。 */
+    private static final boolean MERGE_ACROSS_DEPTH_CLEAR =
+            !Boolean.getBoolean("lavaflow.noMergeAcrossDepthClear");
+
+    void noteDepthAttachment(long handle) { lastDepthAttachment = handle; }
     private boolean pendingPassDynamic;
     private boolean lastMergeDynamic;
     private long pendingRenderPass = -1;
@@ -904,8 +912,16 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         clearColorTexture(color, value); clearDepthTexture(depth, depthValue);
     }
     @Override public void clearDepthTexture(GpuTexture gpuTexture, double value) {
-        closeDeferredPass("clearDepthTexture");
         LavaFlowGpuTexture texture = texture(gpuTexture);
+        // 合并挂起时（上一份通道只是推迟结束），如果挂起通道的深度附件正是这张图，就在通道里用
+        // vkCmdClearAttachments 清：对当前渲染通道的深度附件合法，语义不变（颜色保留、深度置 value），
+        // 而合并不被收掉，省掉一次"结束通道+重开通道"的边界。
+        if (MERGE_ACROSS_DEPTH_CLEAR && pendingPassEnd && !pendingPassDynamic && lastDepthAttachment != 0L
+                && texture.handle() == lastDepthAttachment) {
+            clearDepthInsidePendingPass(texture, value);
+            return;
+        }
+        closeDeferredPass("clearDepthTexture");
         // 能当渲染目标的深度图（主深度就是）一律推迟到它那个通道开头就地清：
         // legacy 通道是 DONT_CARE + vkCmdClearAttachments，动态渲染是 loadOp，两种都省掉
         // 两次整图布局转换。以前这条只给 dynamicRendering 开着，于是本机
@@ -934,6 +950,28 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
      * 就是"手臂被方块穿过"。
      */
     private long depthClearPassEpoch;
+
+    /** 在挂起的（还开着的）通道里清深度，合并不收。清屏区域用挂起通道自己的渲染区域。 */
+    private void clearDepthInsidePendingPass(LavaFlowGpuTexture texture, double value) {
+        if (SKIP_REPEAT_DEPTH_CLEAR && lastDepthCleared == texture.handle()
+                && depthClearPassEpoch == renderPassEpoch) {
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            VkClearRect.Buffer rect = VkClearRect.calloc(1, stack).baseArrayLayer(0).layerCount(1);
+            rect.rect().offset().set(pendingX, pendingY);
+            rect.rect().extent().set(pendingW, pendingH);
+            VkClearAttachment.Buffer attachments = VkClearAttachment.calloc(1, stack);
+            attachments.get(0).aspectMask(LavaFlowVk.aspect(texture.getFormat()));
+            attachments.get(0).clearValue().depthStencil().depth((float) value).stencil(0);
+            vkCmdClearAttachments(commandBuffer, attachments, rect);
+        }
+        lastDepthCleared = texture.handle();
+        depthClearPassEpoch = renderPassEpoch;
+        if (LavaFlowLog.MERGE_CANDIDATES && mergeKeepNotes.add("keep:" + pendingLabel)) {
+            System.err.println("[lavaflow:merge-keep] 挂起的 " + pendingLabel + " 的深度清屏改为通道内清，合并不收");
+        }
+    }
 
     /** 旧的清深度写法：转到 TRANSFER_DST 清掉，再回到清之前的布局。 */
     void clearDepthImmediate(LavaFlowGpuTexture texture, double value) {

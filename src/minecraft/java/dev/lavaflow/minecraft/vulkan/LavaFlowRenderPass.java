@@ -619,6 +619,8 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         // Outside the render pass on purpose: the timestamps bracket begin..end, and recording them inside
         // would put pipeline work between the tile load and the tile store this is meant to measure.
         timedPass = encoder.beginTimedPass(this::passLabel);
+        // 合并挂起时判断"这次深度清能不能在本通道里做"要用它；没有深度附件时记 0，别留旧句柄。
+        encoder.noteDepthAttachment(depthView == null ? 0L : depthView.handle());
         try (MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
             if (context.dynamicRendering() && renderPass == 0) beginDynamic(stack, false);
             else beginLegacy(stack, false);
