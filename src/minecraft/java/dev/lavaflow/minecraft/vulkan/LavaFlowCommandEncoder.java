@@ -1090,17 +1090,11 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
      */
     private void copyToBuffer(GpuBufferSlice source, GpuBufferSlice destination, String origin) {
         if (pendingPassEnd && LavaFlowLog.MERGE_CANDIDATES) {
-            StringBuilder b = new StringBuilder("[lavaflow:merge-copy-blocks] copyToBuffer(");
-            b.append(origin).append(") 收掉挂起的 ").append(pendingLabel);
-            b.append(" srcUsage=").append(source.buffer().usage());
-            b.append(" dstUsage=").append(destination.buffer().usage());
-            b.append("\n  called from:");
-            for (StackTraceElement e : Thread.currentThread().getStackTrace()) {
-                b.append("\n    ").append(e);
-            }
-            LavaFlowLog.mergeOnce(b.toString());
+            LavaFlowLog.mergeOnce("[lavaflow:merge-copy-kept] copyToBuffer(" + origin
+                    + ") 在挂起的 " + pendingLabel + " 内继续录制，不收通道"
+                    + " srcUsage=" + source.buffer().usage()
+                    + " dstUsage=" + destination.buffer().usage());
         }
-        closeDeferredPass("copyToBuffer");
         if (source.length() > destination.length()) throw new IllegalArgumentException("Destination buffer slice is too small");
         if (!LavaFlowSync.NARROW_BARRIER) {
             long sourceHandle = buffer(source).handle();
