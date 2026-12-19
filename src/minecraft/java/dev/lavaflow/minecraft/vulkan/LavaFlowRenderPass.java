@@ -510,7 +510,9 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         begin.renderArea().offset().set(area.x(), area.y());
         begin.renderArea().extent().set(area.width(), area.height());
         // 没有深度附件时记 0：留旧句柄会让"挂起通道里清深度"和推迟清屏判到上一份通道的图上。
-        encoder.noteDepthAttachment(depthView != null ? depthView.handle() : 0L);
+        // 记的是深度**纹理**的句柄，不是视图：clearDepthTexture 拿到的是纹理，两边比的是同一个东西。
+        // 原来记的是视图句柄，texture.handle() == lastDepthAttachment 永远不成立，通道内清屏与推迟清屏都失效。
+        encoder.noteDepthAttachment(depthView != null ? depthView.texture().handle() : 0L);
         vkCmdBeginRenderPass(encoder.commandBuffer(), begin, VK_SUBPASS_CONTENTS_INLINE);
         if (!resume && depthView != null) {
             Double pendingDepth = encoder.takePendingDepthClear(depthView.texture());
