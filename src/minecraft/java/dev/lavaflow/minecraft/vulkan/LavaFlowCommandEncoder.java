@@ -993,6 +993,18 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             clearDepthInsidePendingPass(texture, value);
             return;
         }
+        if (LavaFlowLog.MERGE_CANDIDATES) {
+            System.err.println("[lavaflow:merge-miss] 深度清屏 " + texture.getLabel() + " 不收挂起合并："
+                    + (!MERGE_ACROSS_DEPTH_CLEAR ? "开关关"
+                    : !pendingPassEnd ? "没有挂起通道"
+                    : pendingPassDynamic ? "挂起的是动态渲染通道"
+                    : lastDepthAttachment == 0L ? "挂起通道没有深度附件"
+                    : texture.handle() != lastDepthAttachment
+                            ? "不是挂起通道的深度（0x" + Long.toHexString(texture.handle())
+                                    + " vs 0x" + Long.toHexString(lastDepthAttachment) + "）"
+                    : "渲染区域 " + pendingW + "x" + pendingH + " 不等于深度图 "
+                            + texture.getWidth(0) + "x" + texture.getHeight(0)));
+        }
         closeDeferredPass("clearDepthTexture");
         // 推迟到通道里清只在通道已经开着时才必要（通道内不能做布局转换）。通道没开就直接清掉：
         // 这样"画手持物品前清深度"一定发生在手持物品那份通道之前，不依赖"下一个用它的通道"是谁。
