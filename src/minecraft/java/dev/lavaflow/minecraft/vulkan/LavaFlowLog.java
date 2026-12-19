@@ -168,6 +168,7 @@ public final class LavaFlowLog {
             {"serializeSubmit", "lavaflow.serializeSubmit", "串行提交"},
             {"skipRepeatDepthClear", "lavaflow.skipRepeatDepthClear", "跳过重复深度清屏"},
             {"noTransitionBatch", "lavaflow.noTransitionBatch", "关闭转换合批"},
+            {"mergeCandidates", "lavaflow.mergeCandidates", "通道合并诊断"},
             {"mergeCandidates", "lavaflow.mergeCandidates", "通道合并候选/原因"},
         };
         StringBuilder line = new StringBuilder("[lavaflow:config] ");
