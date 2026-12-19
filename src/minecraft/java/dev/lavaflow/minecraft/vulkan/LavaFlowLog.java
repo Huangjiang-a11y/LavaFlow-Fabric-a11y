@@ -47,7 +47,7 @@ public final class LavaFlowLog {
 
     public static void mergeOnce(String message) {
         if (!MERGE_CANDIDATES) return;
-        if (MERGE_REPORTED.size() > 512) return;
+        if (MERGE_REPORTED.size() >= 256) return;
         if (!MERGE_REPORTED.add(message)) return;
         System.err.println(message);
     }
