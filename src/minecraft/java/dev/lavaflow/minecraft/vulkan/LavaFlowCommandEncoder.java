@@ -128,11 +128,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
 
     private static java.util.Set<String> parseMergeableLabels() {
         String v = System.getProperty("lavaflow.passMergeLabels");
-        // 12-19 26.2 真机：Immediate draw with minecraft:pipeline/entity_translucent -> Blit render target
-        // 每帧相邻可合（该标签同时含空格与真下划线，此前 whiteli 比对永远对不上）。本支标签名未单独在真机验证，
-        // 但同属 26.x 的 pipeline 标签体系；若真机报 merge-candidate 名字不同，按报告改名即可。
-        if (v == null) return java.util.Set.of(DEFAULT_MERGE_LABEL,
-                "Immediate_draw_with_minecraft:pipeline/entity_translucent", "Blit_render_target");
+        if (v == null) return java.util.Set.of(DEFAULT_MERGE_LABEL);
         if (v.isBlank()) return java.util.Set.of();
         java.util.Set<String> out = new java.util.LinkedHashSet<>();
         // 启动器把"JVM 参数"框里的多行合成一个 -D 时，换行会被带进属性值：真机 ca095ec/df68612
