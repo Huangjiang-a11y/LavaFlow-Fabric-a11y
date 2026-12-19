@@ -864,6 +864,34 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         // 每探一次就把通道合并挂起的那份通道强行结束了 —— 合并永远合不上，且没有日志：
         // 真机 2026-12-17 的症状是 [lavaflow:merge-defer] 有、[lavaflow:merge-skip] 一条没有。
         if (texture.effectiveLayout() == targetLayout) return;
+        int requestedFrom = texture.effectiveLayout();
+        // 反向布局转换在排队期互相抵消（26.3 1019a29 / 26.2 ee093c7 同源）：队里还压着
+        // 这条纹理 A->B、这次要求 B->A 时，撤掉那条未落地的转换。必须在 endPassNow() 之前抵消：
+        // 否则凭空发一对往返屏障，而 endPassNow() 先把挂起的通道收掉，合并被不需要的转换挡死。
+        for (int i = pendingTransitionsOut.size() - 1; i >= 0; i--) {
+            PendingTransition pending = pendingTransitionsOut.get(i);
+            if (pending.texture != texture) continue;
+            if (pending.sourceLayout == targetLayout && pending.targetLayout == requestedFrom) {
+                pendingTransitionsOut.remove(i);
+                int previousPending = -1;
+                for (int j = pendingTransitionsOut.size() - 1; j >= 0; j--) {
+                    PendingTransition earlier = pendingTransitionsOut.get(j);
+                    if (earlier.texture == texture) { previousPending = earlier.targetLayout; break; }
+                }
+                if (previousPending == -1) texture.cancelPendingLayout();
+                else texture.pendingLayout(previousPending);
+                LavaFlowFrameStats.layoutTransitionCanceled(texture, pending.sourceLayout, pending.targetLayout);
+                if (LavaFlowLog.MERGE_CANDIDATES) {
+                    LavaFlowLog.mergeOnce("[lavaflow:merge-cancel] " + texture.getLabel() + " "
+                            + layoutName(requestedFrom) + "->" + layoutName(targetLayout)
+                            + " 与排队中的反向转换互相抵消（不发屏障）");
+                }
+                return;
+            }
+            // 同纹理有别的排队转换：先把队发掉，链式转换必须保持先后。
+            try (MemoryStack stack = stackPush()) { flushPendingBarriersOut(stack); }
+            break;
+        }
         endPassNow();
         int sourceLayout = texture.effectiveLayout();
         if (sourceLayout == targetLayout) return;

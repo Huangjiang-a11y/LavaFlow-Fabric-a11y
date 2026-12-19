@@ -106,6 +106,8 @@ final class LavaFlowGpuTexture implements GpuTexture {
     void layout(int value) { layout = value; }
     private int pendingLayout = -1;
     void pendingLayout(int target) { pendingLayout = target; }
+    /** 反向转换在排队期抵消后，撤回未落地的挂起布局（已提交布局就是抵消后的来源布局）。 */
+    void cancelPendingLayout() { pendingLayout = -1; }
     void commitLayout() { if (pendingLayout != -1) { layout = pendingLayout; pendingLayout = -1; } }
 
     /** Returns the layout that is currently in effect (pending if any, otherwise committed). */

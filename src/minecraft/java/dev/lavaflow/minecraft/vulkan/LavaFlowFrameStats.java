@@ -245,6 +245,13 @@ public final class LavaFlowFrameStats {
         layoutTransitions.merge(texture.label() + " " + layoutName(from) + "->" + layoutName(to), 1L, Long::sum);
     }
 
+    /** 与 {@link #layoutTransition} 配对：排队期反向抵消、屏障没发出去时把刚记的那一次扣回来。 */
+    public static void layoutTransitionCanceled(LavaFlowGpuTexture texture, int from, int to) {
+        if (!ENABLED) return;
+        layoutTransitions.computeIfPresent(texture.label() + " " + layoutName(from) + "->" + layoutName(to),
+                (key, value) -> value <= 1L ? null : value - 1L);
+    }
+
     private static String layoutName(int layout) {
         return switch (layout) {
             case org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED -> "UNDEFINED";
