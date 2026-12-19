@@ -121,6 +121,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private final java.util.Set<String> mergeCandidatesReported = new java.util.HashSet<>();
     private final java.util.Set<String> mergeDeferNotes = new java.util.HashSet<>();
     private final java.util.Set<String> mergeKeepNotes = new java.util.HashSet<>();
+    /** -Dlavaflow.noMergeAcrossDepthClear=true 退回旧路径（深度清屏收掉挂起合并）。 */
+    private static final boolean MERGE_ACROSS_DEPTH_CLEAR =
+            !Boolean.getBoolean("lavaflow.noMergeAcrossDepthClear");
     /**
      * {@code -Dlavaflow.forceIndirectExpand=true}：间接参数不走设备拷贝，直接写进它自己的常驻映射，
      * 绘制时在 CPU 上读出来展开成普通绘制。与 26.4 同源。
@@ -982,7 +985,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         // vkCmdClearAttachments 清：对当前渲染通道的深度附件合法，语义不变（颜色保留、深度置 value），
         // 而合并不被收掉，省掉一次"结束通道+重开通道"的边界。26.3 真机日志里 clearDepthTexture
         // 收掉挂起合并约 2000 次/5s，是合并最大的杀手（Main / Item in hand / GUI before blur 各一份）。
-        if (pendingPassEnd && !pendingPassDynamic && lastDepthAttachment != 0L
+        if (MERGE_ACROSS_DEPTH_CLEAR && pendingPassEnd && !pendingPassDynamic && lastDepthAttachment != 0L
                 && texture.handle() == lastDepthAttachment) {
             clearDepthInsidePendingPass(texture, value);
             return;
