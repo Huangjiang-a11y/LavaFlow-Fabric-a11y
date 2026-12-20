@@ -132,9 +132,9 @@ final class LavaFlowDescriptorCache {
         LavaFlowFrameStats.descriptorSetAllocated();
         if (pools.isEmpty()) pools.add(createPool());
         try (MemoryStack stack = stackPush()) {
-            // 分配请求和输出槽只建一次：放在循环里的话，每轮都会在这一个栈帧里再占一块，
-            // 池子永远分配不出来时就会一路涨到 LWJGL 的栈上限（真机上是 "OutOfMemoryError:
-            // Out of stack space"，然后渲染线程每帧抛一次、空转）。
+            // 分配请求和输出槽只建一次：它们放在循环里allocate的话，每轮都会在这一个栈帧里再占一块，
+            // 池子永远分配不出来时就会一路涨到 LWJGL 的栈上限（真机上是 "OutOfMemoryError: Out of
+            // stack space"，然后渲染线程每帧抛一次、空转）。
             VkDescriptorSetAllocateInfo allocation = VkDescriptorSetAllocateInfo.calloc(stack).sType$Default();
             LongBuffer out = stack.mallocLong(1);
             LongBuffer setLayouts = stack.longs(layout);
@@ -375,8 +375,7 @@ final class LavaFlowDescriptorCache {
             sizes.get(1).type(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC).descriptorCount(SETS_PER_POOL * 8);
             sizes.get(2).type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(SETS_PER_POOL * 4);
             sizes.get(3).type(VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER).descriptorCount(SETS_PER_POOL * 2);
-            // 输入附件（OIT 的 subpassLoad 会绑它）也一起声明：本支没有 OIT，但布局由前端给，
-            // 漏一种类型就会让整个池永远分配失败，代价与收益完全不对等。
+            // 26.4 的 OIT 通道把子通道的输入附件当描述符绑（subpassLoad），没有它整条通道都建不出 set。
             sizes.get(4).type(VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT).descriptorCount(SETS_PER_POOL * 4);
             VkDescriptorPoolCreateInfo info = VkDescriptorPoolCreateInfo.calloc(stack).sType$Default()
                     .flags(VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT)
