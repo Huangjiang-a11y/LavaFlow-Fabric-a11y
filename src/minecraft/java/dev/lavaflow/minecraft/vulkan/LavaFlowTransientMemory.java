@@ -237,6 +237,7 @@ final class LavaFlowTransientMemory implements TransientMemory {
             int length = source.remaining();
             // memAddress 已含 position（见 LavaFlowGpuBuffer.write 那处注释），不能再加一次。
             MemoryUtil.memCopy(MemoryUtil.memAddress(source), destination + offset, length);
+            offset += length;
         }
         return allocation.slice();
     }

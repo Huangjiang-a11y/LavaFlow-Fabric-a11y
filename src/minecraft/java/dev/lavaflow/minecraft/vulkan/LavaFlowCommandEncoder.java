@@ -1689,6 +1689,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         java.util.List<Integer> dstStages = new java.util.ArrayList<>();
 
         for (PendingTransition pt : pendingTransitionsIn) {
+            // 与 flushPendingBarriersIn / flushPendingBarriersOut 一致：入队之后才被关掉的纹理不能再出屏障
+            // （验证层报 pImageMemoryBarriers[i].image Invalid VkImage Object，真机上可能设备丢失）。
+            if (pt.texture.isClosed()) continue;
             int src = sourceStageForLayout(pt.sourceLayout);
             int dst = destinationStageForLayout(pt.targetLayout);
             int idx = -1;
