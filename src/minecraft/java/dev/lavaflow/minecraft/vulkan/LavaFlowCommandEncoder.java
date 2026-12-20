@@ -983,6 +983,12 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
 
     Double takePendingDepthClear(LavaFlowGpuTexture texture) { return pendingDepthClears.remove(texture); }
 
+    /** 通道用不上这笔清屏时的退路：按旧写法立刻清掉（此时还没开通道，转换是合法的）。 */
+    void flushPendingDepthClear(LavaFlowGpuTexture texture) {
+        Double value = pendingDepthClears.remove(texture);
+        if (value != null) clearDepthImmediate(texture, value);
+    }
+
     /** 能当渲染目标的深度图：清屏推迟到通道里用 vkCmdClearAttachments 做，省掉两次整图布局转换。 */
     @Override public void clearDepthTexture(GpuTexture gpuTexture, double value) {
         LavaFlowGpuTexture texture = texture(gpuTexture);
@@ -1077,6 +1083,18 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
                 && (params.usage() & GpuBuffer.USAGE_INDIRECT_PARAMETERS) != 0
                 && params.writeMappedIfAvailable(destination.offset(), source)) {
             // 字节已经落在 GPU 读的同一块内存里，主机副本为准；没有设备拷贝，也就没有要等的 TRANSFER。
+            return;
+        }
+        // -Dlavaflow.directWrites=true：MAP_WRITE 的缓冲（uniform / 间接参数这类小段）直接写进
+        // 常驻映射，省掉 staging → vkCmdCopyBuffer → 全局屏障这三步。只在通道外可行，
+        // 通道内写常驻内存虽然不犯 Vulkan 的规，但同一块区域可能正被本帧更早的绘读取，
+        // 那种情况留给默认路径（拷贝 + WAR 屏障）。
+        if (LavaFlowSync.DIRECT_WRITES && !renderPassOpen
+                && destination.buffer() instanceof LavaFlowGpuBuffer mapped
+                && (mapped.usage() & GpuBuffer.USAGE_MAP_WRITE) != 0
+                && mapped.writeMappedIfAvailable(destination.offset(), source)) {
+            LavaFlowFrameStats.bufferUploaded(size);
+            LavaFlowFrameStats.directWriteRecorded();
             return;
         }
         // 自检交给 copyToBuffer 那一侧做：它读的是暂存区里即将被拷走的同一段字节。以前两头都扫，

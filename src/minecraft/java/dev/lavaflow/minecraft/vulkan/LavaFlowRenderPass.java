@@ -285,6 +285,25 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         // 这些转换位置相同（都在同一个 vkCmdBeginRenderPass 之前）且互不依赖，交一批发：
         // 每条各发一次全图转换就是多次 tile 冲刷，合起来只发几条按阶段对分组的屏障。
         encoder.flushPendingBarriersOut();
+        // 有推迟下来的深度清屏时，先判断这个通道能不能就地清：要求渲染区域覆盖整张深度图，
+        // 否则被裁掉的部分会留下旧内容——那种情况退回"进通道前先转 TRANSFER_DST 清掉"。
+        // 按深度图自己的尺寸判断，不是颜色附件的：两者分辨率不同（半分辨率深度、mip 链）时，
+        // 用 output 尺寸会把"只覆盖一部分"误判成整张覆盖，剩下那块留旧值。
+        if (depthView != null && encoder.hasPendingDepthClear(depthView.texture())) {
+            RenderPass.RenderArea area = descriptor.renderArea();
+            boolean fullArea = area.x() == 0 && area.y() == 0
+                    && area.width() == depthView.texture().getWidth(0)
+                    && area.height() == depthView.texture().getHeight(0);
+            if (!fullArea) encoder.flushPendingDepthClear(depthView.texture());
+        }
+        for (LavaFlowGpuTexture sampled : sampledTextures()) {
+            // 这张图上还挂着一笔推迟的深度清屏，而它现在要被当采样输入读：先在通道外
+            // 把它清掉，否则读到的就是清之前的内容。深度附件本身由上面的整图/退回逻辑处理。
+            if (sampled != (depthView == null ? null : depthView.texture())
+                    && encoder.hasPendingDepthClear(sampled)) {
+                encoder.flushPendingDepthClear(sampled);
+            }
+        }
         encoder.transitionBatchBegin();
         try {
             for (LavaFlowGpuTexture sampled : sampledTextures()) {
