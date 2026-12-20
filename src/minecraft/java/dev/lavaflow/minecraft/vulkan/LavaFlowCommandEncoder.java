@@ -64,6 +64,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     }
     /** 自上次屏障以来被拷贝写过的缓冲句柄（整缓冲粒度，保守）。 */
     private final it.unimi.dsi.fastutil.longs.LongOpenHashSet recentlyWrittenBuffers = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+    /** 本提交槽已经录进命令、可能被 GPU 读写的缓冲句柄；每次 prepareSlot 清空。 */
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet touchedBuffersThisRecording =
+            new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
     /**
      * 本帧是否已经补过 WAR 屏障。
      *
@@ -329,6 +332,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         commandBuffer = slot.commandBuffer;
         transientMemory = slot.transientMemory;
         warBarrierDoneThisFrame = false;
+        touchedBuffersThisRecording.clear();
         for (int i = 0; i < vertexSlotBound.length; i++) vertexSlotBound[i] = false;
         boundIndexHandle = 0;
         boundIndexType = -1;
@@ -1103,6 +1107,7 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         if (LavaFlowSync.DIRECT_WRITES && !renderPassOpen
                 && destination.buffer() instanceof LavaFlowGpuBuffer mapped
                 && (mapped.usage() & (GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_UNIFORM)) != 0
+                && directWriteReady(mapped)
                 && mapped.writeMappedIfAvailable(destination.offset(), source)) {
             LavaFlowFrameStats.bufferUploaded(size);
             LavaFlowFrameStats.directWriteRecorded();
@@ -1114,6 +1119,23 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         GpuBufferSlice staging = transientMemory.uploadStaging(source, 1);
         copyToBuffer(staging, destination.slice(0, size), "writeToBuffer");
     }
+    /**
+     * uniform 缓冲不是 Minecraft 的环形缓冲，每帧重写同一块内存，不能像 MAP_WRITE 那样随时直写：
+     * 有在飞提交时 GPU 可能还在读旧内容（跨帧 WAR），本帧已经录过使用它的命令时直写会改写
+     * 更早命令看到的数据（帧内顺序）。任一条件成立就回落拷贝路径，由队列顺序和 WAR 屏障保证。
+     */
+    private boolean directWriteReady(LavaFlowGpuBuffer target) {
+        if ((target.usage() & GpuBuffer.USAGE_MAP_WRITE) != 0) return true;
+        if (touchedBuffersThisRecording.contains(target.handle())) return false;
+        for (SubmitSlot other : slots) if (other.inFlight) return false;
+        return true;
+    }
+
+    /** 登记一块缓冲本帧已被录进命令（描述符、顶点/索引、间接参数、拷贝）。 */
+    void noteBufferTouched(long handle) {
+        if (handle != 0) touchedBuffersThisRecording.add(handle);
+    }
+
     @Override public void copyToBuffer(GpuBufferSlice source, GpuBufferSlice destination) {
         copyToBuffer(source, destination, "copyToBuffer");
     }
@@ -1128,6 +1150,8 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         // 去掉这一句会把拷贝落进还开着的通道；合并救不回来可以再查挂起原因，非法录制不能留。
         closeDeferredPass("copyToBuffer");
         if (source.length() > destination.length()) throw new IllegalArgumentException("Destination buffer slice is too small");
+        noteBufferTouched(buffer(source).handle());
+        noteBufferTouched(buffer(destination).handle());
         if (!LavaFlowSync.NARROW_BARRIER && !LavaFlowSync.COPY_BARRIER_EAGER) {
             long sourceHandle = buffer(source).handle();
             long destinationHandle = buffer(destination).handle();

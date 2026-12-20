@@ -66,6 +66,8 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     private int[] memoryTypeFlags = new int[0];
     private int memoryTypeCount;
     private long largestDeviceLocalHeap;
+    /** 是否存在 DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT 的显存类型（UMA 或可映射显存）。 */
+    private boolean unifiedMemory;
     private long commandPool;
     private String deviceName;
     private VkPhysicalDeviceProperties properties;
@@ -484,7 +486,13 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             vkGetPhysicalDeviceMemoryProperties(physicalDevice, memory);
             int typeCount = memory.memoryTypeCount();
             if (memoryTypeFlags.length < typeCount) memoryTypeFlags = new int[typeCount];
-            for (int i = 0; i < typeCount; i++) memoryTypeFlags[i] = memory.memoryTypes(i).propertyFlags();
+            boolean unified = false;
+            int unifiedFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
+                    | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+            for (int i = 0; i < typeCount; i++) {
+                memoryTypeFlags[i] = memory.memoryTypes(i).propertyFlags();
+                if ((memoryTypeFlags[i] & unifiedFlags) == unifiedFlags) unified = true;
+            }
             long largest = 0;
             for (int i = 0; i < memory.memoryHeapCount(); i++) {
                 VkMemoryHeap heap = memory.memoryHeaps(i);
@@ -494,6 +502,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             }
             memoryTypeCount = typeCount;
             largestDeviceLocalHeap = largest;
+            unifiedMemory = unified;
             memoryPropertiesSource = physicalDevice;
         }
     }
@@ -903,6 +912,16 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     int memoryTypeFlags(int index) {
         ensureMemoryProperties();
         return memoryTypeFlags[index];
+    }
+
+    /**
+     * 是否是统一内存：存在一种同时带 DEVICE_LOCAL、HOST_VISIBLE、HOST_COHERENT 的内存类型。
+     * UMA 移动 GPU（Adreno/Mali）满足这条；独立显卡只有可映射显存（ReBAR）时也满足，此时把
+     * uniform 缓冲放进这种类型仍然比系统内存快，所以同一个判据可以覆盖两种情况。
+     */
+    boolean unifiedMemory() {
+        ensureMemoryProperties();
+        return unifiedMemory;
     }
 
     int findMemoryType(int typeBits, int requiredFlags, int preferredFlags) {
