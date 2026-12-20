@@ -20,7 +20,8 @@
   "mixins": [
     "lavaflow.mixins.json",
     "lavaflow-sodium.mixins.json",
-    "lavaflow-debug.mixins.json"
+    "lavaflow-debug.mixins.json",
+    "lavaflow-blur.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=0.20.1",

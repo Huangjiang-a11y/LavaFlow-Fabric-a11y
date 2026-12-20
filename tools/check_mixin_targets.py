@@ -23,6 +23,7 @@ CONFIGS = [
     "src/minecraft/resources/lavaflow.mixins.json",
     "src/minecraft/resources/lavaflow-debug.mixins.json",
     "src/minecraft/resources/lavaflow-sodium.mixins.json",
+    "src/minecraft/resources/lavaflow-blur.mixins.json",
 ]
 MIXIN_HEADER = re.compile(r"@Mixin\(\s*([A-Za-z0-9_.$]+)\s*\.class")
 TARGETS_ATTR = re.compile(r"@Mixin\(\s*targets\s*=\s*\"([^\"]+)\"")
