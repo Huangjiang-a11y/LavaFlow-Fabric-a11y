@@ -23,6 +23,7 @@ final class LavaFlowGpuBuffer extends GpuBuffer {
     private final LavaFlowDevice device;
     private static final System.Logger LOGGER = System.getLogger("LavaFlow");
     private final LavaFlowVulkanContext context;
+    private final boolean hostVisibleMemory;
     private final long buffer;
     private final long memory;
     private int liveViews;
@@ -43,6 +44,7 @@ final class LavaFlowGpuBuffer extends GpuBuffer {
         if (size <= 0) throw new IllegalArgumentException("Buffer size must be positive");
         this.device = device;
         this.context = device.context();
+        this.hostVisibleMemory = hostVisibleMemory(usage, LavaFlowSync.DIRECT_WRITES);
         long createdBuffer = NULL;
         long allocatedMemory = NULL;
         try (MemoryStack stack = stackPush()) {
@@ -53,7 +55,7 @@ final class LavaFlowGpuBuffer extends GpuBuffer {
             createdBuffer = out.get(0);
             VkMemoryRequirements requirements = VkMemoryRequirements.malloc(stack);
             vkGetBufferMemoryRequirements(context.device(), createdBuffer, requirements);
-            boolean mapped = (usage & (USAGE_MAP_READ | USAGE_MAP_WRITE)) != 0;
+            boolean mapped = hostVisibleMemory;
             int requiredMemory = mapped
                     ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
                     : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
@@ -111,7 +113,17 @@ final class LavaFlowGpuBuffer extends GpuBuffer {
      * commands in the 2026-10-09 device log even after the mapping-it-ourselves fix.
      */
     boolean hostVisible() {
-        return (usage() & (GpuBuffer.USAGE_MAP_READ | GpuBuffer.USAGE_MAP_WRITE)) != 0;
+        return hostVisibleMemory;
+    }
+
+    /**
+     * 是否分配在 HOST_VISIBLE | HOST_COHERENT 内存里。映射型 buffer 一直如此；directWrites 打开时，
+     * uniform buffer 也走这条路，好让 writeToBuffer 直接 memcpy 进常驻映射（见
+     * LavaFlowCommandEncoder.writeToBuffer）。单独抽出来是为了让内存选择逻辑能单测。
+     */
+    static boolean hostVisibleMemory(int usage, boolean directWrites) {
+        return (usage & (GpuBuffer.USAGE_MAP_READ | GpuBuffer.USAGE_MAP_WRITE)) != 0
+                || (directWrites && (usage & GpuBuffer.USAGE_UNIFORM) != 0);
     }
 
     /**
@@ -164,10 +176,11 @@ final class LavaFlowGpuBuffer extends GpuBuffer {
      * 只给 {@code -Dlavaflow.forceIndirectExpand} 用：间接参数本来就由 CPU 生成，写进同一块
      * 常驻映射，主机副本始终为准。与 26.4 同源。
      */
-    boolean writeMappedIfAvailable(long offset, ByteBuffer source) {
-        long base = mappedPhysicalBase;
-        if (base == 0 || !hostVisible()) return false;
+    synchronized boolean writeMappedIfAvailable(long offset, ByteBuffer source) {
+        if (!hostVisibleMemory || closed) return false;
         if (offset < 0 || offset + source.remaining() > size()) return false;
+        long base = mappedPhysicalBase;
+        if (base == 0) base = ensureMapped();
         MemoryUtil.memCopy(MemoryUtil.memAddress(source), base + offset, source.remaining());
         hostAuthoritative = true;
         return true;

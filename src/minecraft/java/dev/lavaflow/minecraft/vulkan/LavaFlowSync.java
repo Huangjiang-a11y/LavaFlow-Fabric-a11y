@@ -58,6 +58,13 @@ final class LavaFlowSync {
      * 画面若出现半透明表面的几何扭曲，说明某块缓冲还在被读时被写了，退回默认。
      * 只对 {@code USAGE_MAP_WRITE} 的缓冲生效 —— 那是前端明确声明过"我会自己往这块内存里写"
      * 的类型，Minecraft 自己负责保证不会写到还在飞的区域。
+     *
+     * <p>实验扩展：Minecraft 的 uniform 缓冲（GlobalSettingsUniform / ProjectionMatrixBuffer，
+     * usage 为 {@code UNIFORM | COPY_DST}）并不带 {@code USAGE_MAP_WRITE}，却每帧走 writeToBuffer
+     * 重写，原来那个条件对它们永远不成立。打开开关后把 {@code USAGE_UNIFORM} 缓冲也分配到
+     * HOST_VISIBLE | HOST_COHERENT 常驻映射，让 writeToBuffer 直接写进去。注意它们不像官方
+     * 示例那样每帧轮换缓冲，而是每帧改同一块：GPU 还没读完上一帧时直写可能踩到在飞读取，
+     * 画面可能抖动或撕裂，所以仍默认关，先当实验开关 A/B。
      */
     static final boolean DIRECT_WRITES = Boolean.getBoolean("lavaflow.directWrites");
 
