@@ -41,10 +41,17 @@ import static org.lwjgl.vulkan.VK11.VK_ERROR_OUT_OF_POOL_MEMORY;
  */
 final class LavaFlowDescriptorCache {
     private static final int SETS_PER_POOL = 256;
+    /**
+     * 每个资源在 {@link #byResource} 里的 key 列表上限。失效条目只从 sets/bufferViews 移除，
+     * 还挂在这个列表里；列表到上限时清掉最多一半已失效的 key，把长度压回上限以内。
+     * 活 key 不能删：删了的话对应 descriptor set 在该资源销毁时就不会被回收。
+     */
+    private static final int RESOURCE_KEY_LIMIT = 256;
+    private static final int RESOURCE_KEY_CLEAN = RESOURCE_KEY_LIMIT / 2;
 
     private final LavaFlowVulkanContext context;
     private final LavaFlowDevice device;
-    private final List<Long> pools = new ArrayList<>();
+    private final List<Pool> pools = new ArrayList<>();
     private final Map<Key, CachedSet> sets = new HashMap<>();
     private final Map<Key, Long> bufferViews = new HashMap<>();
     private final Map<Long, List<Key>> byResource = new HashMap<>();
@@ -55,7 +62,15 @@ final class LavaFlowDescriptorCache {
     private final WriteScratch writeScratch = new WriteScratch();
     private int poolIndex;
 
-    private record CachedSet(long set, long pool) {}
+    /** 一个描述符池和它的空闲集合槽数，用来优先复用旧池而不是每次失效都新建池。 */
+    private static final class Pool {
+        final long handle;
+        int free = SETS_PER_POOL;
+
+        Pool(long handle) { this.handle = handle; }
+    }
+
+    private record CachedSet(long set, Pool pool) {}
 
     LavaFlowDescriptorCache(LavaFlowVulkanContext context, LavaFlowDevice device) {
         this.context = context;
@@ -67,6 +82,8 @@ final class LavaFlowDescriptorCache {
         private long owner;
         private long[] values;
         private int hash;
+        /** 条目已从 sets/bufferViews 移除，等各资源列表修剪时顺手丢掉；不参与 equals/hash。 */
+        boolean retired;
 
         Key(long owner, long[] values) {
             this.owner = owner;
@@ -115,24 +132,36 @@ final class LavaFlowDescriptorCache {
         LavaFlowFrameStats.descriptorSetAllocated();
         if (pools.isEmpty()) pools.add(createPool());
         try (MemoryStack stack = stackPush()) {
-            // 分配请求和输出槽只建一次：它们放在循环里allocate的话，每轮都会在这一个栈帧里再占一块，
-            // 池子永远分配不出来时就会一路涨到 LWJGL 的栈上限（真机上是 "OutOfMemoryError: Out of
-            // stack space"，然后渲染线程每帧抛一次、空转）。
+            // 分配请求和输出槽只建一次：放在循环里的话，每轮都会在这一个栈帧里再占一块，
+            // 池子永远分配不出来时就会一路涨到 LWJGL 的栈上限（真机上是 "OutOfMemoryError:
+            // Out of stack space"，然后渲染线程每帧抛一次、空转）。
             VkDescriptorSetAllocateInfo allocation = VkDescriptorSetAllocateInfo.calloc(stack).sType$Default();
             LongBuffer out = stack.mallocLong(1);
             LongBuffer setLayouts = stack.longs(layout);
             allocation.pSetLayouts(setLayouts);
             boolean triedFreshPool = false;
+            Pool pool = null;
             while (true) {
-                allocation.descriptorPool(pools.get(poolIndex));
+                if (pool == null) {
+                    pool = nextPoolWithFreeSlot();
+                    if (pool == null) {
+                        // 所有旧池都没有空闲槽了才建新池；失效释放回来的槽会在下次分配时被优先选中。
+                        pool = createPool();
+                        pools.add(pool);
+                        poolIndex = pools.size() - 1;
+                        triedFreshPool = true;
+                    }
+                }
+                allocation.descriptorPool(pool.handle);
                 int result = vkAllocateDescriptorSets(context.device(), allocation, out);
                 if (result == VK_SUCCESS) {
+                    pool.free--;
                     long set = out.get(0);
                     // The key is retained by both maps below, so it is copied on the way in. Callers may
                     // then build keys from scratch arrays they reuse across calls — see
                     // LavaFlowRenderPass.pushDescriptors, which runs on every descriptor change.
                     Key stored = key.copy();
-                    sets.put(stored, new CachedSet(set, pools.get(poolIndex)));
+                    sets.put(stored, new CachedSet(set, pool));
                     for (long handle : resourceHandles) registerResource(handle, stored);
                     // The layout is half the key, so the entry must not outlive it either.
                     registerResource(layout, stored);
@@ -141,6 +170,9 @@ final class LavaFlowDescriptorCache {
                 if (result != VK_ERROR_OUT_OF_POOL_MEMORY && result != VK_ERROR_FRAGMENTED_POOL) {
                     throw new IllegalStateException(VulkanException.describe("vkAllocateDescriptorSets", result));
                 }
+                // 池的某类配额先用尽时 maxSets 还有剩：标 0 跳过，继续找别的旧池或新建。
+                pool.free = 0;
+                pool = null;
                 if (triedFreshPool) {
                     // 刚建的空池也装不下：池的类型清单和这个布局对不上（例如布局里有池里没声明的
                     // 描述符类型）。以前这里会不停地新建池、永不返回，真机上就是渲染线程卡死；
@@ -149,13 +181,23 @@ final class LavaFlowDescriptorCache {
                             + "(pool sizes: uniform buffer, dynamic uniform buffer, combined image sampler, "
                             + "uniform texel buffer, input attachment); layout handle " + layout);
                 }
-                poolIndex++;
-                if (poolIndex == pools.size()) {
-                    pools.add(createPool());
-                    triedFreshPool = true;
-                }
             }
         }
+    }
+
+    /** 从 poolIndex 起环形找第一个还有空槽的旧池；都满了才返回 null 让调用方新建。 */
+    private Pool nextPoolWithFreeSlot() {
+        int n = pools.size();
+        for (int i = 0; i < n; i++) {
+            int index = poolIndex + i;
+            if (index >= n) index -= n;
+            Pool candidate = pools.get(index);
+            if (candidate.free > 0) {
+                poolIndex = index;
+                return candidate;
+            }
+        }
+        return null;
     }
 
     /** Returns a buffer view for the given range, creating and caching it on first use. */
@@ -180,7 +222,25 @@ final class LavaFlowDescriptorCache {
     }
 
     private void registerResource(long handle, Key key) {
-        byResource.computeIfAbsent(handle, ignored -> new ArrayList<>(4)).add(key);
+        List<Key> keys = byResource.computeIfAbsent(handle, ignored -> new ArrayList<>(4));
+        keys.add(key);
+        if (keys.size() >= RESOURCE_KEY_LIMIT) pruneRetiredKeys(keys);
+    }
+
+    /**
+     * 资源列表到上限时清掉最多一半已失效的 key。只删 {@link Key#retired} 的条目：
+     * 活着但还没失效的 key 必须保留，否则对应资源销毁时就漏回收了对应的 set。
+     */
+    static int pruneRetiredKeys(List<Key> keys) {
+        int removed = 0;
+        for (java.util.Iterator<Key> it = keys.iterator();
+             it.hasNext() && removed < RESOURCE_KEY_CLEAN; ) {
+            if (it.next().retired) {
+                it.remove();
+                removed++;
+            }
+        }
+        return removed;
     }
 
     /**
@@ -199,6 +259,8 @@ final class LavaFlowDescriptorCache {
             if (set != null) staleSets.add(set);
             Long view = bufferViews.remove(key);
             if (view != null) staleViews.add(view);
+            // 其他资源列表里还留着这个 key：标成失效，等它们到上限修剪时丢掉。
+            key.retired = true;
         }
         if (staleSets.isEmpty() && staleViews.isEmpty()) return;
         device.defer(() -> {
@@ -208,20 +270,23 @@ final class LavaFlowDescriptorCache {
             // 会把 64KB 栈撑爆（真机 26.3 加载界面 OutOfMemoryError: Out of stack space，
             // LavaFlowDescriptorCache.java:192）。现在每 1024 个一组、每组一个栈帧（8KB），
             // 既不会撑爆，也不必每份集合 push/pop 一次。
-            java.util.LinkedHashMap<Long, java.util.ArrayList<Long>> byPool = new java.util.LinkedHashMap<>();
+            java.util.LinkedHashMap<Pool, java.util.ArrayList<Long>> byPool = new java.util.LinkedHashMap<>();
             for (CachedSet set : staleSets) {
                 byPool.computeIfAbsent(set.pool(), ignored -> new java.util.ArrayList<>(256)).add(set.set());
             }
-            for (java.util.Map.Entry<Long, java.util.ArrayList<Long>> entry : byPool.entrySet()) {
+            for (java.util.Map.Entry<Pool, java.util.ArrayList<Long>> entry : byPool.entrySet()) {
+                Pool pool = entry.getKey();
                 java.util.ArrayList<Long> ids = entry.getValue();
                 for (int from = 0; from < ids.size(); from += 1024) {
                     int to = Math.min(ids.size(), from + 1024);
                     try (MemoryStack stack = stackPush()) {
                         LongBuffer buffer = stack.mallocLong(to - from);
                         for (int i = from; i < to; i++) buffer.put(i - from, ids.get(i));
-                        check(vkFreeDescriptorSets(context.device(), entry.getKey(), buffer),
+                        check(vkFreeDescriptorSets(context.device(), pool.handle, buffer),
                                 "vkFreeDescriptorSets");
                     }
+                    // 集合真正还给池之后才把槽记回空闲：下次分配优先复用这个旧池，不再只增不减。
+                    pool.free = Math.min(SETS_PER_POOL, pool.free + (to - from));
                 }
             }
         });
@@ -232,7 +297,7 @@ final class LavaFlowDescriptorCache {
     void destroy() {
         writeScratch.close();
         for (long view : bufferViews.values()) vkDestroyBufferView(context.device(), view, null);
-        for (long pool : pools) vkDestroyDescriptorPool(context.device(), pool, null);
+        for (Pool pool : pools) vkDestroyDescriptorPool(context.device(), pool.handle, null);
         bufferViews.clear();
         sets.clear();
         byResource.clear();
@@ -301,7 +366,7 @@ final class LavaFlowDescriptorCache {
         }
     }
 
-    private long createPool() {
+    private Pool createPool() {
         try (MemoryStack stack = stackPush()) {
             // 池的尺寸清单必须覆盖布局里可能出现的每一种描述符：漏一种，含那种描述的 set 就永远
             // 分配不出来（vkAllocateDescriptorSets 报 OUT_OF_POOL_MEMORY），而不只是慢一点。
@@ -310,14 +375,15 @@ final class LavaFlowDescriptorCache {
             sizes.get(1).type(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC).descriptorCount(SETS_PER_POOL * 8);
             sizes.get(2).type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(SETS_PER_POOL * 4);
             sizes.get(3).type(VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER).descriptorCount(SETS_PER_POOL * 2);
-            // 26.4 的 OIT 通道把子通道的输入附件当描述符绑（subpassLoad），没有它整条通道都建不出 set。
+            // 输入附件（OIT 的 subpassLoad 会绑它）也一起声明：本支没有 OIT，但布局由前端给，
+            // 漏一种类型就会让整个池永远分配失败，代价与收益完全不对等。
             sizes.get(4).type(VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT).descriptorCount(SETS_PER_POOL * 4);
             VkDescriptorPoolCreateInfo info = VkDescriptorPoolCreateInfo.calloc(stack).sType$Default()
                     .flags(VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT)
                     .maxSets(SETS_PER_POOL).pPoolSizes(sizes);
             LongBuffer out = stack.mallocLong(1);
             check(vkCreateDescriptorPool(context.device(), info, null, out), "vkCreateDescriptorPool(cache)");
-            return out.get(0);
+            return new Pool(out.get(0));
         }
     }
 
