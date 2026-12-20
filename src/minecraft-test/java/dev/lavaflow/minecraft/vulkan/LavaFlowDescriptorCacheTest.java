@@ -129,13 +129,24 @@ class LavaFlowDescriptorCacheTest {
     }
 
     @Test
-    void resourceKeyPruneCleansAtMostHalfPerPass() {
+    void resourceKeyPruneClearsDownToHalfTheLimit() {
         List<LavaFlowDescriptorCache.Key> keys = resourceKeys(256);
         for (LavaFlowDescriptorCache.Key key : keys) key.retired = true;
 
         assertEquals(128, LavaFlowDescriptorCache.pruneRetiredKeys(keys));
-        assertEquals(128, keys.size(), "one pass clears half; the next pass clears the rest");
-        assertEquals(128, LavaFlowDescriptorCache.pruneRetiredKeys(keys));
-        assertEquals(0, keys.size());
+        assertEquals(128, keys.size(), "one pass clears down to half the limit");
+        assertEquals(0, LavaFlowDescriptorCache.pruneRetiredKeys(keys),
+                "a list already at the target keeps its remaining entries");
+        assertEquals(128, keys.size());
+    }
+
+    @Test
+    void resourceKeyPruneAimsForHalfTheLimitEvenFromLongerLists() {
+        List<LavaFlowDescriptorCache.Key> keys = resourceKeys(300);
+        for (LavaFlowDescriptorCache.Key key : keys) key.retired = true;
+
+        assertEquals(172, LavaFlowDescriptorCache.pruneRetiredKeys(keys),
+                "clearing to the target may remove more than half the limit at once");
+        assertEquals(128, keys.size());
     }
 }

@@ -43,8 +43,9 @@ final class LavaFlowDescriptorCache {
     private static final int SETS_PER_POOL = 256;
     /**
      * 每个资源在 {@link #byResource} 里的 key 列表上限。失效条目只从 sets/bufferViews 移除，
-     * 还挂在这个列表里；列表到上限时清掉最多一半已失效的 key，把长度压回上限以内。
-     * 活 key 不能删：删了的话对应 descriptor set 在该资源销毁时就不会被回收。
+     * 还挂在这个列表里；列表到上限时尽量清到剩一半（128 条）：清掉失效 key 直到剩 128 条，
+     * 失效项不够就删完现有的。活 key 不能删：删了的话对应 descriptor set 在该资源销毁时
+     * 就不会被回收。
      */
     private static final int RESOURCE_KEY_LIMIT = 256;
     private static final int RESOURCE_KEY_CLEAN = RESOURCE_KEY_LIMIT / 2;
@@ -228,13 +229,14 @@ final class LavaFlowDescriptorCache {
     }
 
     /**
-     * 资源列表到上限时清掉最多一半已失效的 key。只删 {@link Key#retired} 的条目：
-     * 活着但还没失效的 key 必须保留，否则对应资源销毁时就漏回收了对应的 set。
+     * 资源列表到上限时尽量清到剩一半（128 条）：删失效 key 直到列表剩 128 条，失效项不够
+     * 就删完现有的。只删 {@link Key#retired} 的条目：活着但还没失效的 key 必须保留，
+     * 否则对应资源销毁时就漏回收了对应的 set。
      */
     static int pruneRetiredKeys(List<Key> keys) {
         int removed = 0;
         for (java.util.Iterator<Key> it = keys.iterator();
-             it.hasNext() && removed < RESOURCE_KEY_CLEAN; ) {
+             it.hasNext() && keys.size() > RESOURCE_KEY_CLEAN; ) {
             if (it.next().retired) {
                 it.remove();
                 removed++;
