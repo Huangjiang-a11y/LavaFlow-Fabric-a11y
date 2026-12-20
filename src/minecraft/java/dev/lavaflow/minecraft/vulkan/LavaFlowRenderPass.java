@@ -258,10 +258,17 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                     : LavaFlowVk.format(depthView.texture().getFormat());
             int depthLoadOp = depth == null || depth.clearValue().isEmpty()
                     ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
-            // 有推迟到通道内的深度清屏时，载入那趟没有意义，直接 DONT_CARE。
+            // 有推迟到通道内的深度清屏时载入没有意义；但只有 ensureBegun 真会就地清
+            // （渲染区域覆盖整张深度图）时才能降成 DONT_CARE。部分覆盖时 ensureBegun
+            // 会退回通道外 clearDepthImmediate，这里保持 LOAD 才能载入清后的深度
+            // （按深度图自己的尺寸判断，与 ensureBegun 同源）。
             if (depthView != null && depthLoadOp == VK_ATTACHMENT_LOAD_OP_LOAD
                     && encoder.hasPendingDepthClear(depthView.texture())) {
-                depthLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                RenderPass.RenderArea area = descriptor.renderArea();
+                boolean fullArea = area.x() == 0 && area.y() == 0
+                        && area.width() == depthView.texture().getWidth(0)
+                        && area.height() == depthView.texture().getHeight(0);
+                if (fullArea) depthLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
             }
             renderPass = context.legacyRenderPass(colorFormats, colorLoadOps, depthFormat, depthLoadOp);
         }
