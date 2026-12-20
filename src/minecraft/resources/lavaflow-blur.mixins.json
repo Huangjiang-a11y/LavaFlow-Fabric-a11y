@@ -6,7 +6,8 @@
   "plugin": "dev.lavaflow.minecraft.blur.LavaFlowBlurMixinPlugin",
   "client": [
     "PostChainBlurMixin",
-    "PostPassBlurAccessor"
+    "PostPassBlurAccessor",
+    "PostPassBlurMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -57,6 +57,15 @@ public final class LavaFlowBlur {
     }
 
     /**
+     * 该通道是否要报告 2 倍 InSize 来抵消半分辨率造成的模糊半径加倍。
+     * 第 0 份读外部全尺寸 main，不需要；第 1~5 份读半尺寸目标（swap 或被路由到半尺寸的 main），
+     * 盒式模糊的 texel 步长按 InSize 算，报回全尺寸后半径与原版一致。
+     */
+    public static boolean scaleInSize(int passIndex) {
+        return passIndex != 0;
+    }
+
+    /**
      * 判断加载到的链是否就是原版 6 通道 blur：通道名 {@code minecraft:blur/0..5}，
      * 每份恰好一个名为 {@code In}、双线性、非深度的目标输入；偶数份读 main 写 swap，
      * 奇数份读 swap 写 main；唯一内部目标为默认尺寸且非持久，唯一外部目标为 main。

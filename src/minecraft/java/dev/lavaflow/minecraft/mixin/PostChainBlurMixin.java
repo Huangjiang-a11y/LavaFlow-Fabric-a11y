@@ -104,6 +104,9 @@ abstract class PostChainBlurMixin {
         int last = count - 1;
         for (int i = 0; i < count; i++) {
             PostPass pass = passes.get(i);
+            // 从第 1 份起输入都是半尺寸目标：把 InSize 报成 2 倍，采样步长回到 1 屏幕像素，
+            // 模糊半径与原版一致（见 PostPassBlurMixin）。
+            ((BlurPassScale) pass).lavaflow$setScaleInSize(LavaFlowBlur.scaleInSize(i));
             Identifier output = ((PostPassBlurAccessor) pass).lavaflow$outputTargetId();
             if (mainId.equals(output)) {
                 if (i == last) {
