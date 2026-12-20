@@ -63,6 +63,14 @@ class LavaFlowBlurTest {
     }
 
     @Test
+    void onlyHalfResInputPassesGetInSizeCompensation() {
+        assertFalse(LavaFlowBlur.scaleInSize(0), "pass 0 reads the full-resolution main target");
+        for (int i = 1; i < LavaFlowBlur.PASSES; i++) {
+            assertTrue(LavaFlowBlur.scaleInSize(i), "pass " + i + " reads a half-resolution target");
+        }
+    }
+
+    @Test
     void vanillaSixPassShapeIsAccepted() {
         assertTrue(LavaFlowBlur.vanillaBlurShape(LavaFlowBlur.PASSES, names(), inputs(), outputs(),
                 SWAP, new String[]{MAIN}));
