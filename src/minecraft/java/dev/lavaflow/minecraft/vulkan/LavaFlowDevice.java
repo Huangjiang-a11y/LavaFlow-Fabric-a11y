@@ -8,10 +8,17 @@ import com.mojang.blaze3d.shaders.ShaderSource;
 import com.mojang.blaze3d.shaders.ShaderType;
 import com.mojang.blaze3d.systems.*;
 import com.mojang.blaze3d.textures.*;
+import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 import org.lwjgl.vulkan.VkPhysicalDeviceLimits;
 
 import java.nio.ByteBuffer;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.*;
 import java.util.function.Supplier;
 
@@ -25,12 +32,24 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
     private final ShaderSource shaderSource;
     private final DeviceInfo deviceInfo;
     private final LavaFlowCommandEncoder commandEncoder;
-    // F3 调试读数：最近的诊断事件环形缓冲，-Dlavaflow.debugBuffers 打开时填充。
-    // 事件由 LavaFlowBufferDebugEntry 作为独立 F3 栏目读取并显示，和画面同帧，
-    // 不追加到任何现有栏目、不写主日志。环形缓冲是静态的，因为 F3 条目没有 device 引用。
+    // 诊断事件（buffer 退休/销毁、indirect 主机路径）：-Dlavaflow.debugBuffers 打开时写进
+    // logs/lavaflow-debug.log。以前是 16 条环形缓冲直接画到 F3 上，每帧被覆盖成一片刷屏，
+    // 既看不清也留不下；改成落盘后 F3 只留一行汇总（条数 + 文件路径）。
+    // 文件每次启动重建，写满 DEBUG_FILE_CAP 就停写并在末尾留一行说明，避免长时间会话把存储写爆。
     public static final boolean DEBUG_BUFFERS = Boolean.getBoolean("lavaflow.debugBuffers");
-    private static final Deque<String> debugMessages = new ArrayDeque<>();
-    private static final int DEBUG_MESSAGE_CAP = 16;
+    private static final int DEBUG_QUEUE_CAP = 8192;
+    private static final int DEBUG_BATCH_MAX = 4096;
+    private static final long DEBUG_FILE_CAP = 32L << 20;
+    // 收件箱与写盘分开：recordDebug 在渲染线程上被每笔 buffer 关闭调用，只允许往队列里塞一行就返回；
+    // 开文件、拼接、flush 全在 DEBUG_WRITER 线程上做。这两件事以前在同一个 synchronized 方法里，
+    // 开着 debugBuffers 去量帧时间，量到的其实是渲染线程在等磁盘。
+    private static final Deque<String> debugQueue = new ArrayDeque<>();
+    private static Thread debugWriterThread;
+    private static Path debugLogPath;
+    private static long debugEventCount;
+    private static long debugDropped;
+    private static boolean debugCapped;
+    private static boolean debugStopRequested;
     private List<AutoCloseable> deferred = new ArrayList<>();
     private List<Runnable> callbacks = new ArrayList<>();
     // A batch in flight keeps the lists it was handed until its fence signals, so the fields cannot
@@ -329,22 +348,137 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
     @Override public DeviceInfo getDeviceInfo() { return deviceInfo; }
 
     public static synchronized void recordDebug(String message) {
-        if (debugMessages.size() >= DEBUG_MESSAGE_CAP) debugMessages.pollFirst();
-        debugMessages.addLast(message);
+        debugEventCount++;
+        if (debugCapped) return;
+        if (debugQueue.size() >= DEBUG_QUEUE_CAP) {
+            // 写盘跟不上就不再排队：丢掉的条数会出现在 F3 汇总里，好过让渲染线程陪着堆内存。
+            debugDropped++;
+            return;
+        }
+        boolean wasEmpty = debugQueue.isEmpty();
+        debugQueue.addLast(message);
+        if (debugWriterThread == null) {
+            debugWriterThread = new Thread(LavaFlowDevice::runDebugWriter, "LavaFlow debug log");
+            debugWriterThread.setDaemon(true);
+            debugWriterThread.start();
+        }
+        // 只有从空变非空才叫醒写线程：每笔 buffer 关闭都通知一次的话，通知本身就成了新开销。
+        if (wasEmpty) LavaFlowDevice.class.notifyAll();
     }
 
-    /** Snapshot of the recent buffer diagnostics, for LavaFlowBufferDebugEntry. */
-    public static synchronized List<String> debugMessages() {
-        return new ArrayList<>(debugMessages);
+    /** Number of diagnostic events emitted this session, for the one-line F3 summary. */
+    public static synchronized long debugEventCount() { return debugEventCount; }
+
+    /** Where this session's diagnostic events are being written. */
+    public static synchronized Path debugLogPath() { return pathOfDebugLog(); }
+
+    private static Path pathOfDebugLog() {
+        if (debugLogPath != null) return debugLogPath;
+        Path base;
+        try {
+            Minecraft minecraft = Minecraft.getInstance();
+            // 没拿到实例前不缓存：那时还没有 gameDirectory，缓存下来会让整局日志落错地方。
+            if (minecraft == null) return Path.of(".").resolve("logs").resolve("lavaflow-debug.log");
+            base = minecraft.gameDirectory.toPath();
+        } catch (Throwable ignored) {
+            return Path.of(".").resolve("logs").resolve("lavaflow-debug.log");
+        }
+        debugLogPath = base.resolve("logs").resolve("lavaflow-debug.log");
+        return debugLogPath;
     }
 
-    public static synchronized void clearDebugMessages() { debugMessages.clear(); }
+    /** 写线程主体：攒一批再 flush 一次，队列空时睡在监视器上，不空转。 */
+    private static void runDebugWriter() {
+        Path path = pathOfDebugLog();
+        try {
+            Files.createDirectories(path.getParent());
+            try (BufferedWriter writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
+                writer.write("=== " + java.time.OffsetDateTime.now().withNano(0) + " debugBuffers session ===");
+                writer.write(System.lineSeparator());
+                writer.flush();
+                long bytes = 0;
+                List<String> batch = new ArrayList<>(DEBUG_BATCH_MAX);
+                while (true) {
+                    boolean closing;
+                    synchronized (LavaFlowDevice.class) {
+                        while (debugQueue.isEmpty() && !debugStopRequested) LavaFlowDevice.class.wait();
+                        closing = debugQueue.isEmpty();
+                        while (!debugQueue.isEmpty() && batch.size() < DEBUG_BATCH_MAX) batch.add(debugQueue.pollFirst());
+                    }
+                    if (!batch.isEmpty()) {
+                        for (String line : batch) {
+                            writer.write(line);
+                            writer.write(System.lineSeparator());
+                            bytes += line.length() + 1;
+                        }
+                        batch.clear();
+                        writer.flush();
+                    }
+                    if (closing) {
+                        // 队列已空且被要求退出：留一行收尾，正常关闭时这一段总会出现在文件末尾。
+                        writer.write("=== " + java.time.OffsetDateTime.now().withNano(0) + " session end ===");
+                        writer.write(System.lineSeparator());
+                        writer.flush();
+                        return;
+                    }
+                    if (bytes >= DEBUG_FILE_CAP) {
+                        writer.write("=== 已达 " + (DEBUG_FILE_CAP >> 20) + " MiB 上限，后续事件不再写入 ===");
+                        writer.write(System.lineSeparator());
+                        writer.flush();
+                        synchronized (LavaFlowDevice.class) {
+                            debugCapped = true;
+                            debugQueue.clear();
+                        }
+                        return;
+                    }
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            stopDebugWriter(e);
+        } catch (IOException e) {
+            stopDebugWriter(e);
+        }
+    }
+
+    /**
+     * 停止写线程：让它把队列里剩下的写完再退出，最多等 2 秒——半截日志也比没有强，但不能为了
+     * 收尾把游戏关不掉。
+     */
+    private static void stopDebugWriter() {
+        Thread thread;
+        synchronized (LavaFlowDevice.class) {
+            debugStopRequested = true;
+            LavaFlowDevice.class.notifyAll();
+            thread = debugWriterThread;
+        }
+        if (thread == null) return;
+        try {
+            thread.join(2000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void stopDebugWriter(Exception cause) {
+        synchronized (LavaFlowDevice.class) {
+            debugCapped = true;
+            debugQueue.clear();
+        }
+        LOGGER.log(System.Logger.Level.WARNING,
+                LavaFlowLog.t("LavaFlow 诊断日志写入失败，后续事件只计数不落盘",
+                        "LavaFlow diagnostic log write failed; later events are counted only"), cause);
+    }
+
+    /** Events dropped because the writer could not keep up, for the one-line F3 summary. */
+    public static synchronized long debugDropped() { return debugDropped; }
 
     private void ensureOpen() { if (closed) throw new IllegalStateException("LavaFlow device is closed"); }
     @Override public synchronized void close() {
         if (closed) return; closed = true;
         commandEncoder.destroy();
-        clearDebugMessages();
+        stopDebugWriter();
         clearPipelineCache();
         completePending();
         descriptorCache.destroy();
