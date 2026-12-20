@@ -12,6 +12,7 @@ import static dev.lavaflow.minecraft.vulkan.LavaFlowTestSupport.exposeVulkanLoad
 import static dev.lavaflow.minecraft.vulkan.LavaFlowTestSupport.restore;
 import static dev.lavaflow.minecraft.vulkan.LavaFlowTestSupport.setSwitches;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.lwjgl.sdl.SDLInit.SDL_INIT_VIDEO;
@@ -39,6 +40,21 @@ class MappedMemoryCoherenceTest {
     // texture uploads and transient copies have this shape, and it is the shape the old flush got
     // wrong.
     private static final int ODD_LENGTH = 1234;
+
+    @Test
+    void hostVisibleMemoryCoversMappedBuffersAndOptInUniformBuffersOnly() {
+        int uniform = GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST;
+        assertTrue(LavaFlowGpuBuffer.hostVisibleMemory(uniform, true),
+                "directWrites 打开时 uniform 缓冲要进 host-visible 内存，否则 writeToBuffer 直写永远不命中");
+        assertFalse(LavaFlowGpuBuffer.hostVisibleMemory(uniform, false),
+                "directWrites 关闭时 uniform 缓冲仍走 device-local + staging 拷贝，不能改变默认路径");
+        assertTrue(LavaFlowGpuBuffer.hostVisibleMemory(
+                        GpuBuffer.USAGE_MAP_WRITE | GpuBuffer.USAGE_COPY_SRC, false),
+                "映射型缓冲不依赖开关，必须一直是 host-visible");
+        assertFalse(LavaFlowGpuBuffer.hostVisibleMemory(
+                        GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, true),
+                "顶点/索引这类设备本地缓冲不能被顺手改成 host-visible，只有 uniform 是实验目标");
+    }
 
     @Test
     void mappedBuffersComeFromCoherentMemoryAndSurviveAWrite() throws Exception {
