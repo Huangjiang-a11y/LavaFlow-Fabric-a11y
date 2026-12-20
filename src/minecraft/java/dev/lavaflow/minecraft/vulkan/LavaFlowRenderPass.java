@@ -618,14 +618,18 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         if (!LAYOUT_DEBUG.isEmpty()) debugValidateLayouts();
         // Outside the render pass on purpose: the timestamps bracket begin..end, and recording them inside
         // would put pipeline work between the tile load and the tile store this is meant to measure.
-        timedPass = encoder.beginTimedPass(this::passLabel);
         // 合并挂起时判断"这次深度清能不能在本通道里做"要用它；没有深度附件时记 0，别留旧句柄。
         // 记的是深度**纹理**的句柄，不是视图：clearDepthTexture 拿到的是纹理，两边比的是同一个东西。
         // 原来记的是视图句柄，texture.handle() == lastDepthAttachment 永远不成立，通道内清屏与推迟清屏都失效。
         encoder.noteDepthAttachment(depthView == null ? 0L : depthView.texture().handle());
         try (MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            // 计时槽要在 begin 之后取：beginLegacy 若续画进挂起的通道，这里拿到的就是那份通道尚未写
+            // 时间戳的同一槽；若续画失败，endPassNow 已把挂起通道的时间戳写掉并推进计数，这里才拿到
+            // 下一个空槽。反过来先取槽再 begin，会把新通道的标签写进挂起通道的槽，续画失败时同一槽
+            // 被写两次时间戳、多出一个从没写过的查询。
             if (context.dynamicRendering() && renderPass == 0) beginDynamic(stack, false);
             else beginLegacy(stack, false);
+            timedPass = encoder.beginTimedPass(this::passLabel);
             applyViewport(stack);
             setScissor(stack, scissorX, scissorY, scissorWidth, scissorHeight);
         }
