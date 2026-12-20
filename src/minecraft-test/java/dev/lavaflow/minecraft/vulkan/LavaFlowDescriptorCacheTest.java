@@ -170,4 +170,12 @@ class LavaFlowDescriptorCacheTest {
         assertEquals(256, LavaFlowDescriptorCache.pruneRetiredKeys(keys, now, 0));
         assertEquals(0, keys.size());
     }
+
+    @Test
+    void pruneTriggerBacksOffAfterLargeListStaysOverSoftLimit() {
+        assertEquals(256, LavaFlowDescriptorCache.nextPruneSize(100));
+        assertEquals(256, LavaFlowDescriptorCache.nextPruneSize(255));
+        assertEquals(384, LavaFlowDescriptorCache.nextPruneSize(256));
+        assertEquals(576, LavaFlowDescriptorCache.nextPruneSize(384));
+    }
 }

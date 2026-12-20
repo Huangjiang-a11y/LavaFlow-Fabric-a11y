@@ -68,7 +68,7 @@ final class LavaFlowDescriptorCache {
     private final List<Pool> pools = new ArrayList<>();
     private final Map<Key, CachedSet> sets = new HashMap<>();
     private final Map<Key, Long> bufferViews = new HashMap<>();
-    private final Map<Long, List<Key>> byResource = new HashMap<>();
+    private final Map<Long, ResourceKeys> byResource = new HashMap<>();
     // Reused across buffer-view lookups: the key is only read on lookup, and a stored key owns its
     // array (see Key.copy). Not thread-safe, like the rest of this cache — it lives on the render thread.
     private final long[] bufferViewKey = new long[3];
@@ -85,6 +85,15 @@ final class LavaFlowDescriptorCache {
     }
 
     private record CachedSet(long set, Pool pool) {}
+
+    /**
+     * 一个资源挂着的 key 列表和下次允许扫描的大小。列表到 256 清一次后，若仍在 256 以上
+     * （活 key 或保护期内失效项），不每新增一条就全扫：要等列表再长出一段才扫下一次。
+     */
+    private static final class ResourceKeys {
+        final List<Key> keys = new ArrayList<>(4);
+        int nextPruneSize = RESOURCE_KEY_SOFT_LIMIT;
+    }
 
     LavaFlowDescriptorCache(LavaFlowVulkanContext context, LavaFlowDevice device) {
         this.context = context;
@@ -238,9 +247,22 @@ final class LavaFlowDescriptorCache {
     }
 
     private void registerResource(long handle, Key key) {
-        List<Key> keys = byResource.computeIfAbsent(handle, ignored -> new ArrayList<>(4));
+        ResourceKeys resource = byResource.computeIfAbsent(handle, ignored -> new ResourceKeys());
+        List<Key> keys = resource.keys;
         keys.add(key);
-        if (keys.size() >= RESOURCE_KEY_SOFT_LIMIT) pruneRetiredKeys(keys);
+        if (keys.size() >= resource.nextPruneSize) {
+            pruneRetiredKeys(keys);
+            resource.nextPruneSize = nextPruneSize(keys.size());
+        }
+    }
+
+    /**
+     * 清理后下一次触发的列表大小：低于软上限回到 256；仍在 256 以上则至少再长 128 条
+     * （大列表按当前长度的一半）才再扫，避免长期活着的大列表每新增一个 key 都全表扫描。
+     */
+    static int nextPruneSize(int currentSize) {
+        if (currentSize < RESOURCE_KEY_SOFT_LIMIT) return RESOURCE_KEY_SOFT_LIMIT;
+        return currentSize + Math.max(RESOURCE_KEY_SOFT_LIMIT / 2, currentSize / 2);
     }
 
     /**
@@ -270,11 +292,13 @@ final class LavaFlowDescriptorCache {
      * Vulkan objects are released once the submissions that used them have completed.
      */
     void invalidate(long handle) {
-        List<Key> keys = byResource.remove(handle);
-        if (keys == null) return;
+        ResourceKeys resource = byResource.remove(handle);
+        if (resource == null) return;
+        List<Key> keys = resource.keys;
         LavaFlowFrameStats.descriptorCacheInvalidated();
         List<CachedSet> staleSets = new ArrayList<>(keys.size());
         List<Long> staleViews = new ArrayList<>(0);
+        long retiredAt = System.nanoTime();
         for (Key key : keys) {
             CachedSet set = sets.remove(key);
             if (set != null) staleSets.add(set);
@@ -283,7 +307,7 @@ final class LavaFlowDescriptorCache {
             // 其他资源列表里还留着这个 key：标成失效并记时刻，等列表到 256 修剪时丢掉过了保护期的。
             if (!key.retired) {
                 key.retired = true;
-                key.retiredAtNanos = System.nanoTime();
+                key.retiredAtNanos = retiredAt;
             }
         }
         if (staleSets.isEmpty() && staleViews.isEmpty()) return;
