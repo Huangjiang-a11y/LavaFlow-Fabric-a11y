@@ -373,6 +373,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         vkCmdWriteTimestamp(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, passTimestampPool,
                 slotIndex * MAX_TIMED_PASSES + pass);
         slot.timedPasses++;
+        // 续画进挂起通道的那一份沿用的是同一个槽：它正常结束时时间戳已经写掉，这里要把挂起槽清掉，
+        // 否则后续 deferTimedPass 会被"槽已占用"静默忽略，下一次 endPassNow 又会写这个旧槽。
+        if (pendingPassTimed == pass) pendingPassTimed = -1;
     }
 
     private void readGpuTime(int index) {

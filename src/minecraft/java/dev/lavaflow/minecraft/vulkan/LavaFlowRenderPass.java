@@ -305,10 +305,14 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         if (!LAYOUT_DEBUG.isEmpty()) debugValidateLayouts();
         // Outside the render pass on purpose: the timestamps bracket begin..end, and recording them inside
         // would put pipeline work between the tile load and the tile store this is meant to measure.
-        timedPass = encoder.beginTimedPass(this::passLabel);
         try (MemoryStack stack = stackPush()) {
+            // 计时槽要在 begin 之后取：beginLegacy 若续画进挂起的通道，这里拿到的就是那份通道尚未写
+            // 时间戳的同一槽；若续画失败，endPassNow 已把挂起通道的时间戳写掉并推进计数，这里才拿到
+            // 下一个空槽。反过来先取槽再 begin，会把新通道的标签写进挂起通道的槽，续画失败时同一槽
+            // 被写两次时间戳、多出一个从没写过的查询。
             if (context.dynamicRendering()) beginDynamic(stack, false);
             else beginLegacy(stack, false);
+            timedPass = encoder.beginTimedPass(this::passLabel);
             setViewport(stack);
             setScissor(stack, scissorX, scissorY, scissorWidth, scissorHeight);
         }
