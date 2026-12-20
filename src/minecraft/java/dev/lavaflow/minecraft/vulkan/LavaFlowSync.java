@@ -47,11 +47,26 @@ final class LavaFlowSync {
     static final boolean COPY_WAR_BARRIER =
             !"false".equals(System.getProperty("lavaflow.copyWarBarrier", "true"));
 
+    /**
+     * {@code -Dlavaflow.directWrites=true}：前端交上来的小段数据（uniform、间接参数这类
+     * {@code USAGE_MAP_WRITE} 的缓冲）直接写进它的常驻映射，不再走
+     * staging → vkCmdCopyBuffer → 屏障那条路。
+     *
+     * <p>省掉的是每帧 4~5 笔设备拷贝和随之而来的 5~6 条全局内存屏障。真机上每条全局屏障都
+     * 要把 tile 状态刷一遍，代码里自己记过对照：3.2 条 ≈ 1.45ms。默认关，先 A/B：
+     * 开与不开各跑一次，比 {@code [lavaflow:sync]} 里的 copy= 与 mem= 两栏和帧率；
+     * 画面若出现半透明表面的几何扭曲，说明某块缓冲还在被读时被写了，退回默认。
+     * 只对 {@code USAGE_MAP_WRITE} 的缓冲生效 —— 那是前端明确声明过"我会自己往这块内存里写"
+     * 的类型，Minecraft 自己负责保证不会写到还在飞的区域。
+     */
+    static final boolean DIRECT_WRITES = Boolean.getBoolean("lavaflow.directWrites");
+
     private LavaFlowSync() {}
 
     static void logConfiguration() {
         LavaFlowLog.info("config", "sync  copyBarrier=" + (NARROW_BARRIER ? "narrow(legacy)" : "global(" + (COPY_BARRIER_EAGER ? "eager" : "deferred") + ")")
                         + " warBarrier=" + COPY_WAR_BARRIER
-                        + " serializeSubmit=" + SERIALIZE_SUBMIT);
+                        + " serializeSubmit=" + SERIALIZE_SUBMIT
+                        + " directWrites=" + DIRECT_WRITES);
     }
 }

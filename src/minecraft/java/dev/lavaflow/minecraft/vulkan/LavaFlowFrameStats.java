@@ -609,8 +609,14 @@ public final class LavaFlowFrameStats {
     /** map() 次数：区块网格上传走这条。 */
     private static long mapCalls;
     private static long mapCallsAtReport;
+    /** 走 directWrites 直接写常驻映射的次数（与 copy= 此消彼长，用来判断这条路有没有真的生效）。 */
+    private static long directWrites;
+    private static long directWritesAtReport;
 
     public static void mapRecorded() { mapCalls++; }
+
+    /** 一笔上传跳过了设备拷贝，直接写进常驻映射。 */
+    public static void directWriteRecorded() { directWrites++; }
 
     private static void updateReportBaselines() {
         framesAtReport = totalFrames;
@@ -720,6 +726,9 @@ public final class LavaFlowFrameStats {
         String topViewLabels = topRetiredViewLabels();
         // 必须在 updateReportBaselines() 之前取：那一调用把基线推平，之后算增量永远是 0。
         long mapsSince = mapCalls - mapCallsAtReport;
+        // direct= 单独取增量，与 copy= 此消彼长；基线只在这里推进，和 map 一样。
+        long directSince = directWrites - directWritesAtReport;
+        directWritesAtReport = directWrites;
         updateReportBaselines();
         double passMillisPerFrame = gpuSamplesSince == 0 ? 0
                 : (passGpuFrameMillis - passGpuFrameMillisAtReport) / gpuSamplesSince;
@@ -759,11 +768,19 @@ public final class LavaFlowFrameStats {
                 bindsPerFrame, rebindRatio, bindRecordsPerFrame, vertexBindsPerFrame,
                 vertexBindCallsPerFrame, vertexRebindRatio, pushesPerFrame, uniformChangesPerFrame));
         StringBuilder sync = new StringBuilder("[lavaflow:sync] ").append(String.format(
-                "barriers=%.1f (image=%.1f buf=%.1f mem=%.1f) copy=%.1f submits=%.1f up=%.1f upKB=%.0f"
-                        + " resume=%.1f/%.1f merge=%.2f tmem=%.1fMB(m%d)/%.1fMB(g%d)",
+                "barriers=%.1f (image=%.1f buf=%.1f mem=%.1f) copy=%.1f",
                 barriersPerFrame,
                 imagePerFrame, bufferPerFrame, memoryPerFrame,
-                copyBarriersPerFrame, submitsPerFrame, uploadsPerFrame, uploadKbPerFrame,
+                copyBarriersPerFrame));
+        // direct 只在真的发生时出现。单独拼一段，不把它塞进上面那条格式串——
+        // 条件占位符和固定参数列表混在一起，参数就会整体错位（%d 收到 Double，启动即崩）。
+        if (directSince != 0) {
+            sync.append(String.format(" direct=%.1f",
+                    framesSince == 0 ? 0.0 : (double) directSince / framesSince));
+        }
+        sync.append(String.format(" submits=%.1f up=%.1f upKB=%.0f"
+                        + " resume=%.1f/%.1f merge=%.2f tmem=%.1fMB(m%d)/%.1fMB(g%d)",
+                submitsPerFrame, uploadsPerFrame, uploadKbPerFrame,
                 resumePerFrame, passesPerFrameDiag, mergePerFrame,
                 tmemMappedBytes / 1048576.0, tmemMappedBlocks,
                 tmemGpuBytes / 1048576.0, tmemGpuBlocks));
