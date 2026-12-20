@@ -766,6 +766,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
             return;
         }
         long handle = ((LavaFlowGpuBuffer) buffer.buffer()).handle();
+        encoder.noteBufferTouched(handle);
         long offset = buffer.offset();
         if (slot == 0) {
             watchedVertexBuffer = (LavaFlowGpuBuffer) buffer.buffer();
@@ -793,6 +794,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
     }
     @Override public void setIndexBuffer(GpuBuffer buffer, IndexType type) {
         long handle = ((LavaFlowGpuBuffer) buffer).handle();
+        encoder.noteBufferTouched(handle);
         watchedIndexBuffer = (LavaFlowGpuBuffer) buffer;
         int vkType = type == IndexType.SHORT ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
         if (begun) {
@@ -988,6 +990,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         noteDrawKind("drawIndexedIndirect");
         if (DEBUG_DRAWS) logIndirectDraw(buffer, count);
         LavaFlowGpuBuffer parameters = (LavaFlowGpuBuffer) buffer.buffer();
+        encoder.noteBufferTouched(parameters.handle());
         if (count <= 1 || context.multiDrawIndirect()) {
             // multiDrawIndirect 只说明 drawCount 可以大于 1，上限仍由 limits.maxDrawIndirectCount 管。
             // 之前的打包路径已经按上限夹取了，这条调用方直接给 count 的路径漏掉了：超出上限是非法
@@ -1081,6 +1084,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
         pushDescriptors();
         noteDrawKind("drawIndirect");
         LavaFlowGpuBuffer parameters = (LavaFlowGpuBuffer) buffer.buffer();
+        encoder.noteBufferTouched(parameters.handle());
         if (count <= 1 || context.multiDrawIndirect()) {
             // 非索引版同样受 maxDrawIndirectCount 限制。
             vkCmdDrawIndirectClamped(encoder.commandBuffer(), parameters.handle(), buffer.offset(), count);
@@ -1195,6 +1199,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
                     keyValues[at] = ((LavaFlowGpuBuffer) slice.buffer()).handle();
                     keyValues[at + 1] = dynamic ? 0 : slice.offset();
                     keyValues[at + 2] = slice.length();
+                    encoder.noteBufferTouched(keyValues[at]);
                     resourceHandles[handleCount++] = keyValues[at];
                     if (dynamic) dynamicCount++;
                 }
@@ -1203,6 +1208,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
                     keyValues[at] = ((LavaFlowGpuBuffer) slice.buffer()).handle();
                     keyValues[at + 1] = slice.offset();
                     keyValues[at + 2] = slice.length();
+                    encoder.noteBufferTouched(keyValues[at]);
                     resourceHandles[handleCount++] = keyValues[at];
                 }
                 case SAMPLED_IMAGE -> {
@@ -1264,8 +1270,10 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
             switch (entry.type()) {
                 case UNIFORM_BUFFER -> {
                     GpuBufferSlice slice = requireUniform(entry.name());
+                    long bufferHandle = ((LavaFlowGpuBuffer) slice.buffer()).handle();
+                    encoder.noteBufferTouched(bufferHandle);
                     write.pBufferInfo(scratch.bufferInfo(i)
-                            .buffer(((LavaFlowGpuBuffer) slice.buffer()).handle())
+                            .buffer(bufferHandle)
                             .offset(dynamicUniforms ? 0 : slice.offset()).range(slice.length()));
                 }
                 case SAMPLED_IMAGE -> {
@@ -1281,7 +1289,9 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
                 }
                 case TEXEL_BUFFER -> {
                     GpuBufferSlice slice = requireUniform(entry.name());
-                    long bufferView = cache.bufferView(((LavaFlowGpuBuffer) slice.buffer()).handle(),
+                    long bufferHandle = ((LavaFlowGpuBuffer) slice.buffer()).handle();
+                    encoder.noteBufferTouched(bufferHandle);
+                    long bufferView = cache.bufferView(bufferHandle,
                             LavaFlowVk.format(entry.texelFormat()), slice.offset(), slice.length());
                     write.pTexelBufferView(stack.longs(bufferView));
                 }

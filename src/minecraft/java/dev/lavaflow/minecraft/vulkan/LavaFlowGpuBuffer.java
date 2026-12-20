@@ -44,7 +44,7 @@ final class LavaFlowGpuBuffer extends GpuBuffer {
         if (size <= 0) throw new IllegalArgumentException("Buffer size must be positive");
         this.device = device;
         this.context = device.context();
-        this.hostVisibleMemory = hostVisibleMemory(usage, LavaFlowSync.DIRECT_WRITES);
+        this.hostVisibleMemory = hostVisibleMemory(usage, LavaFlowSync.DIRECT_WRITES, context.unifiedMemory());
         long createdBuffer = NULL;
         long allocatedMemory = NULL;
         try (MemoryStack stack = stackPush()) {
@@ -63,7 +63,9 @@ final class LavaFlowGpuBuffer extends GpuBuffer {
             // draws, and mapped buffers requesting reads obviously are. Uncached host memory makes those
             // reads cost orders of magnitude more than cached memory, so ask for cached in both cases.
             int preferredMemory = mapped && (usage & (USAGE_MAP_READ | USAGE_INDIRECT_PARAMETERS)) != 0
-                    ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : 0;
+                    ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT
+                    : mapped && (usage & USAGE_UNIFORM) != 0
+                            ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT : 0;
             VkMemoryAllocateInfo allocation = VkMemoryAllocateInfo.calloc(stack).sType$Default()
                     .allocationSize(requirements.size())
                     .memoryTypeIndex(context.findMemoryType(requirements.memoryTypeBits(), requiredMemory,
@@ -121,17 +123,18 @@ final class LavaFlowGpuBuffer extends GpuBuffer {
             | GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_COPY_SRC;
 
     /**
-     * 是否分配在 HOST_VISIBLE | HOST_COHERENT 内存里。映射型 buffer 一直如此；directWrites 打开时，
-     * 只给纯 uniform 缓冲（Minecraft 的 GlobalSettingsUniform / ProjectionMatrixBuffer，usage 为
-     * UNIFORM|COPY_DST）也走这条路，好让 writeToBuffer 直接 memcpy 进常驻映射（见
-     * LavaFlowCommandEncoder.writeToBuffer）。带 USAGE_UNIFORM 的复合用途缓冲（例如
+     * 是否分配在 HOST_VISIBLE | HOST_COHERENT 内存里。映射型 buffer 一直如此；directWrites 打开且
+     * 设备是统一内存（unifiedMemory）时，只给纯 uniform 缓冲（Minecraft 的 GlobalSettingsUniform /
+     * ProjectionMatrixBuffer，usage 为 UNIFORM|COPY_DST）也走这条路，好让 writeToBuffer 直接
+     * memcpy 进常驻映射（见 LavaFlowCommandEncoder.writeToBuffer）。非 UMA 独立显卡上 uniform 留在
+     * device-local，避免 GPU 每次通过总线读系统内存。带 USAGE_UNIFORM 的复合用途缓冲（例如
      * LavaFlowTransientMemory 的 ALL_GPU_USAGES 块，还含 VERTEX/INDEX/INDIRECT 等位）不能顺手
      * 改成 host-visible，否则 16 MiB 的“设备本地”暂存块会整体掉进系统内存。单独抽出来是为了
      * 让内存选择逻辑能单测。
      */
-    static boolean hostVisibleMemory(int usage, boolean directWrites) {
+    static boolean hostVisibleMemory(int usage, boolean directWrites, boolean unifiedMemory) {
         return (usage & (GpuBuffer.USAGE_MAP_READ | GpuBuffer.USAGE_MAP_WRITE)) != 0
-                || (directWrites && (usage & GpuBuffer.USAGE_UNIFORM) != 0
+                || (directWrites && unifiedMemory && (usage & GpuBuffer.USAGE_UNIFORM) != 0
                         && (usage & ~DIRECT_UNIFORM_USAGES) == 0);
     }
 
