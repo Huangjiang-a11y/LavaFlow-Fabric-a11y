@@ -42,13 +42,26 @@ import static org.lwjgl.vulkan.VK11.VK_ERROR_OUT_OF_POOL_MEMORY;
 final class LavaFlowDescriptorCache {
     private static final int SETS_PER_POOL = 256;
     /**
-     * 每个资源在 {@link #byResource} 里的 key 列表上限。失效条目只从 sets/bufferViews 移除，
-     * 还挂在这个列表里；列表到上限时尽量清到剩一半（128 条）：清掉失效 key 直到剩 128 条，
-     * 失效项不够就删完现有的。活 key 不能删：删了的话对应 descriptor set 在该资源销毁时
-     * 就不会被回收。
+     * 每个资源在 {@link #byResource} 里的 key 列表软上限。失效条目只从 sets/bufferViews 移除，
+     * 还挂在这个列表里；列表到 256 时清掉所有已失效且过了保护期（默认 60 秒）的旧 key，
+     * 刚失效的不动。活 key 永远不删，失效项都还新（或全是活 key）时允许列表越过 256。
      */
-    private static final int RESOURCE_KEY_LIMIT = 256;
-    private static final int RESOURCE_KEY_CLEAN = RESOURCE_KEY_LIMIT / 2;
+    private static final int RESOURCE_KEY_SOFT_LIMIT = 256;
+    /** 失效 key 保护期，默认 60 秒；-Dlavaflow.descriptorRetiredGraceSeconds 可调（0 立即清）。 */
+    private static final long DEFAULT_RETIRED_GRACE_SECONDS = 60L;
+    private static final long RETIRED_GRACE_NANOS = retiredGraceSeconds() * 1_000_000_000L;
+
+    private static long retiredGraceSeconds() {
+        String raw = System.getProperty("lavaflow.descriptorRetiredGraceSeconds");
+        if (raw == null || raw.isBlank()) return DEFAULT_RETIRED_GRACE_SECONDS;
+        try {
+            long seconds = Long.parseLong(raw.trim());
+            if (seconds >= 0) return Math.min(seconds, 86_400L);
+        } catch (NumberFormatException ignored) { }
+        LavaFlowLog.warn("config", "lavaflow.descriptorRetiredGraceSeconds=\"" + raw
+                + "\" 不是非负整数，按 60 秒处理");
+        return DEFAULT_RETIRED_GRACE_SECONDS;
+    }
 
     private final LavaFlowVulkanContext context;
     private final LavaFlowDevice device;
@@ -83,8 +96,10 @@ final class LavaFlowDescriptorCache {
         private long owner;
         private long[] values;
         private int hash;
-        /** 条目已从 sets/bufferViews 移除，等各资源列表修剪时顺手丢掉；不参与 equals/hash。 */
+        /** 条目已从 sets/bufferViews 移除，等资源列表修剪时丢掉；不参与 equals/hash。 */
         boolean retired;
+        /** 失效时刻（System.nanoTime），保护期内不删，避免刚失效就被清掉。 */
+        long retiredAtNanos;
 
         Key(long owner, long[] values) {
             this.owner = owner;
@@ -225,19 +240,23 @@ final class LavaFlowDescriptorCache {
     private void registerResource(long handle, Key key) {
         List<Key> keys = byResource.computeIfAbsent(handle, ignored -> new ArrayList<>(4));
         keys.add(key);
-        if (keys.size() >= RESOURCE_KEY_LIMIT) pruneRetiredKeys(keys);
+        if (keys.size() >= RESOURCE_KEY_SOFT_LIMIT) pruneRetiredKeys(keys);
     }
 
     /**
-     * 资源列表到上限时尽量清到剩一半（128 条）：删失效 key 直到列表剩 128 条，失效项不够
-     * 就删完现有的。只删 {@link Key#retired} 的条目：活着但还没失效的 key 必须保留，
-     * 否则对应资源销毁时就漏回收了对应的 set。
+     * 软上限 256 触发：清掉列表里所有已失效且过了保护期的旧 key，近的失效不动，活 key 不动。
+     * 只删 {@link Key#retired} 的条目：活着但还没失效的 key 必须保留，否则对应资源销毁时
+     * 就漏回收了对应的 set；全活或全在保护期时列表允许继续超过 256。
      */
     static int pruneRetiredKeys(List<Key> keys) {
+        return pruneRetiredKeys(keys, System.nanoTime(), RETIRED_GRACE_NANOS);
+    }
+
+    static int pruneRetiredKeys(List<Key> keys, long nowNanos, long graceNanos) {
         int removed = 0;
-        for (java.util.Iterator<Key> it = keys.iterator();
-             it.hasNext() && keys.size() > RESOURCE_KEY_CLEAN; ) {
-            if (it.next().retired) {
+        for (java.util.Iterator<Key> it = keys.iterator(); it.hasNext(); ) {
+            Key key = it.next();
+            if (key.retired && nowNanos - key.retiredAtNanos >= graceNanos) {
                 it.remove();
                 removed++;
             }
@@ -261,8 +280,11 @@ final class LavaFlowDescriptorCache {
             if (set != null) staleSets.add(set);
             Long view = bufferViews.remove(key);
             if (view != null) staleViews.add(view);
-            // 其他资源列表里还留着这个 key：标成失效，等它们到上限修剪时丢掉。
-            key.retired = true;
+            // 其他资源列表里还留着这个 key：标成失效并记时刻，等列表到 256 修剪时丢掉过了保护期的。
+            if (!key.retired) {
+                key.retired = true;
+                key.retiredAtNanos = System.nanoTime();
+            }
         }
         if (staleSets.isEmpty() && staleViews.isEmpty()) return;
         device.defer(() -> {
