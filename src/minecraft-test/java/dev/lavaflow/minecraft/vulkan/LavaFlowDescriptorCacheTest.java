@@ -2,7 +2,11 @@ package dev.lavaflow.minecraft.vulkan;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 /**
@@ -76,5 +80,61 @@ class LavaFlowDescriptorCacheTest {
 
         assertNotEquals(probe, stored, "a stored key must keep the values it was built from");
         assertEquals(new LavaFlowDescriptorCache.Key(LAYOUT, new long[]{0x1000L, 0x2000L}), stored);
+    }
+
+    private static LavaFlowDescriptorCache.Key key(long resource) {
+        return new LavaFlowDescriptorCache.Key(LAYOUT, new long[]{resource});
+    }
+
+    private static List<LavaFlowDescriptorCache.Key> resourceKeys(int count) {
+        List<LavaFlowDescriptorCache.Key> keys = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) keys.add(key(i));
+        return keys;
+    }
+
+    @Test
+    void resourceKeyPruneDropsUpToHalfRetiredEntries() {
+        List<LavaFlowDescriptorCache.Key> keys = resourceKeys(256);
+        for (int i = 0; i < keys.size(); i += 2) keys.get(i).retired = true;
+
+        assertEquals(128, LavaFlowDescriptorCache.pruneRetiredKeys(keys));
+
+        assertEquals(128, keys.size());
+        for (LavaFlowDescriptorCache.Key key : keys) assertFalse(key.retired);
+    }
+
+    @Test
+    void resourceKeyPruneKeepsLiveKeys() {
+        List<LavaFlowDescriptorCache.Key> keys = resourceKeys(256);
+        keys.get(0).retired = true;
+        keys.get(100).retired = true;
+
+        assertEquals(2, LavaFlowDescriptorCache.pruneRetiredKeys(keys));
+
+        assertEquals(254, keys.size(), "only retired entries may leave the list");
+        for (LavaFlowDescriptorCache.Key key : keys) assertFalse(key.retired);
+    }
+
+    @Test
+    void resourceKeyPruneNeverDropsLiveKeysToEnforceTheLimit() {
+        List<LavaFlowDescriptorCache.Key> keys = resourceKeys(256);
+
+        assertEquals(0, LavaFlowDescriptorCache.pruneRetiredKeys(keys));
+        assertEquals(256, keys.size(), "live keys are what invalidation uses to retire sets");
+
+        keys.add(key(999));
+        assertEquals(0, LavaFlowDescriptorCache.pruneRetiredKeys(keys));
+        assertEquals(257, keys.size(), "all-live lists may exceed the limit rather than lose entries");
+    }
+
+    @Test
+    void resourceKeyPruneCleansAtMostHalfPerPass() {
+        List<LavaFlowDescriptorCache.Key> keys = resourceKeys(256);
+        for (LavaFlowDescriptorCache.Key key : keys) key.retired = true;
+
+        assertEquals(128, LavaFlowDescriptorCache.pruneRetiredKeys(keys));
+        assertEquals(128, keys.size(), "one pass clears half; the next pass clears the rest");
+        assertEquals(128, LavaFlowDescriptorCache.pruneRetiredKeys(keys));
+        assertEquals(0, keys.size());
     }
 }
