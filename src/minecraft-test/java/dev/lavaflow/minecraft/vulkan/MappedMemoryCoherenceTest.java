@@ -54,6 +54,15 @@ class MappedMemoryCoherenceTest {
         assertFalse(LavaFlowGpuBuffer.hostVisibleMemory(
                         GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, true),
                 "顶点/索引这类设备本地缓冲不能被顺手改成 host-visible，只有 uniform 是实验目标");
+        int allGpuUsages = GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_COPY_SRC
+                | GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_UNIFORM
+                | GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_INDIRECT_PARAMETERS;
+        assertFalse(LavaFlowGpuBuffer.hostVisibleMemory(allGpuUsages, true),
+                "带 UNIFORM 位的复合用途块（LavaFlowTransientMemory 的 ALL_GPU_USAGES）必须留在设备本地，"
+                        + "不能因为含 UNIFORM 位就整块掉进 host-visible 系统内存");
+        assertTrue(LavaFlowGpuBuffer.hostVisibleMemory(
+                        GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_COPY_SRC, true),
+                "纯 uniform 用途（带拷贝位）仍要进 host-visible，保持直写命中");
     }
 
     @Test

@@ -138,14 +138,23 @@ final class LavaFlowGpuBuffer implements GpuBuffer {
         return hostVisibleMemory;
     }
 
+    /** uniform 直写只收“纯 uniform 用途”（含拷贝位）的缓冲，复合用途块仍要留在设备本地。 */
+    private static final int DIRECT_UNIFORM_USAGES = GpuBuffer.USAGE_UNIFORM
+            | GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_COPY_SRC;
+
     /**
      * 是否分配在 HOST_VISIBLE | HOST_COHERENT 内存里。映射型 buffer 一直如此；directWrites 打开时，
-     * uniform buffer 也走这条路，好让 writeToBuffer 直接 memcpy 进常驻映射（见
-     * LavaFlowCommandEncoder.writeToBuffer）。单独抽出来是为了让内存选择逻辑能单测。
+     * 只给纯 uniform 缓冲（Minecraft 的 GlobalSettingsUniform / ProjectionMatrixBuffer，usage 为
+     * UNIFORM|COPY_DST）也走这条路，好让 writeToBuffer 直接 memcpy 进常驻映射（见
+     * LavaFlowCommandEncoder.writeToBuffer）。带 USAGE_UNIFORM 的复合用途缓冲（例如
+     * LavaFlowTransientMemory 的 ALL_GPU_USAGES 块，还含 VERTEX/INDEX/INDIRECT 等位）不能顺手
+     * 改成 host-visible，否则 16 MiB 的“设备本地”暂存块会整体掉进系统内存。单独抽出来是为了
+     * 让内存选择逻辑能单测。
      */
     static boolean hostVisibleMemory(int usage, boolean directWrites) {
         return (usage & (GpuBuffer.USAGE_MAP_READ | GpuBuffer.USAGE_MAP_WRITE)) != 0
-                || (directWrites && (usage & GpuBuffer.USAGE_UNIFORM) != 0);
+                || (directWrites && (usage & GpuBuffer.USAGE_UNIFORM) != 0
+                        && (usage & ~DIRECT_UNIFORM_USAGES) == 0);
     }
 
     /**

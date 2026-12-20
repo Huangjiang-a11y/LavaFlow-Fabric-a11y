@@ -63,8 +63,9 @@ final class LavaFlowSync {
      *
      * <p>Minecraft 的 uniform 缓冲（GlobalSettingsUniform / ProjectionMatrixBuffer，
      * usage 为 {@code UNIFORM | COPY_DST}）并不带 {@code USAGE_MAP_WRITE}，却每帧走 writeToBuffer
-     * 重写，原来那个条件对它们永远不成立。现在默认把 {@code USAGE_UNIFORM} 缓冲也分配到
-     * HOST_VISIBLE | HOST_COHERENT 常驻映射，让 writeToBuffer 直接写进去。注意它们不像官方
+     * 重写，原来那个条件对它们永远不成立。现在默认把纯 uniform 用途的缓冲（只带 USAGE_UNIFORM
+     * 和拷贝位，不含顶点/索引/间接等复合用途位）分配到 HOST_VISIBLE | HOST_COHERENT 常驻映射，
+     * 让 writeToBuffer 直接写进去。注意它们不像官方
      * 示例那样每帧轮换缓冲，而是每帧改同一块：GPU 还没读完上一帧时直写可能踩到在飞读取，
      * 画面可能抖动或撕裂，实测 26.4 目前未见异常；若出现问题用
      * {@code -Dlavaflow.directWrites=false} 关掉。
