@@ -50,25 +50,27 @@ final class LavaFlowSync {
             !"false".equals(System.getProperty("lavaflow.copyWarBarrier", "true"));
 
     /**
-     * {@code -Dlavaflow.directWrites=true}：前端交上来的小段数据（uniform、间接参数这类
-     * {@code USAGE_MAP_WRITE} 的缓冲）直接写进它的常驻映射，不再走
+     * 默认开；{@code -Dlavaflow.directWrites=false} 关闭。前端交上来的小段数据（uniform、
+     * 间接参数这类 {@code USAGE_MAP_WRITE} 的缓冲）直接写进它的常驻映射，不再走
      * staging → vkCmdCopyBuffer → 屏障那条路。
      *
      * <p>省掉的是每帧 4~5 笔设备拷贝和随之而来的 5~6 条全局内存屏障。真机上每条全局屏障都
-     * 要把 tile 状态刷一遍，代码里自己记过对照：3.2 条 ≈ 1.45ms。默认关，先 A/B：
-     * 开与不开各跑一次，比 {@code [lavaflow:sync]} 里的 copy= 与 mem= 两栏和帧率；
-     * 画面若出现半透明表面的几何扭曲，说明某块缓冲还在被读时被写了，退回默认。
+     * 要把 tile 状态刷一遍，代码里自己记过对照：3.2 条 ≈ 1.45ms。A/B 时开与不开各跑一次，
+     * 比 {@code [lavaflow:sync]} 里的 copy= 与 mem= 两栏和帧率；画面若出现半透明表面的几何
+     * 扭曲，说明某块缓冲还在被读时被写了，用 {@code -Dlavaflow.directWrites=false} 退回默认。
      * 只对 {@code USAGE_MAP_WRITE} 的缓冲生效 —— 那是前端明确声明过"我会自己往这块内存里写"
      * 的类型，Minecraft 自己负责保证不会写到还在飞的区域。
      *
-     * <p>实验扩展：Minecraft 的 uniform 缓冲（GlobalSettingsUniform / ProjectionMatrixBuffer，
+     * <p>Minecraft 的 uniform 缓冲（GlobalSettingsUniform / ProjectionMatrixBuffer，
      * usage 为 {@code UNIFORM | COPY_DST}）并不带 {@code USAGE_MAP_WRITE}，却每帧走 writeToBuffer
-     * 重写，原来那个条件对它们永远不成立。打开开关后把 {@code USAGE_UNIFORM} 缓冲也分配到
+     * 重写，原来那个条件对它们永远不成立。现在默认把 {@code USAGE_UNIFORM} 缓冲也分配到
      * HOST_VISIBLE | HOST_COHERENT 常驻映射，让 writeToBuffer 直接写进去。注意它们不像官方
      * 示例那样每帧轮换缓冲，而是每帧改同一块：GPU 还没读完上一帧时直写可能踩到在飞读取，
-     * 画面可能抖动或撕裂，所以仍默认关，先当实验开关 A/B。
+     * 画面可能抖动或撕裂，实测 26.4 目前未见异常；若出现问题用
+     * {@code -Dlavaflow.directWrites=false} 关掉。
      */
-    static final boolean DIRECT_WRITES = Boolean.getBoolean("lavaflow.directWrites");
+    static final boolean DIRECT_WRITES =
+            !"false".equals(System.getProperty("lavaflow.directWrites", "true"));
 
     private LavaFlowSync() {}
 
