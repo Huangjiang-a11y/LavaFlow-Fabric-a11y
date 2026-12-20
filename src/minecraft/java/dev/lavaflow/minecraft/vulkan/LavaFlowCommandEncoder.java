@@ -1091,9 +1091,9 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             // 字节已经落在 GPU 读的同一块内存里，主机副本为准；没有设备拷贝，也就没有要等的 TRANSFER。
             return;
         }
-        // -Dlavaflow.directWrites=true：MAP_WRITE 的缓冲和 uniform 缓冲（Minecraft 的
-        // GlobalSettingsUniform / ProjectionMatrixBuffer 每帧重写它们，但没标 MAP_WRITE）直接写进
-        // 常驻映射，省掉 staging → vkCmdCopyBuffer → 全局屏障这三步。只在通道外可行，
+        // directWrites（默认开，-Dlavaflow.directWrites=false 关）：MAP_WRITE 的缓冲和 uniform
+        // 缓冲（Minecraft 的 GlobalSettingsUniform / ProjectionMatrixBuffer 每帧重写它们，但没标
+        // MAP_WRITE）直接写进常驻映射，省掉 staging → vkCmdCopyBuffer → 全局屏障这三步。只在通道外可行，
         // 通道内写常驻内存虽然不犯 Vulkan 的规，但同一块区域可能正被本帧更早的绘读取，
         // 那种情况留给默认路径（拷贝 + WAR 屏障）。
         if (destination.buffer() instanceof LavaFlowGpuBuffer shape) {
