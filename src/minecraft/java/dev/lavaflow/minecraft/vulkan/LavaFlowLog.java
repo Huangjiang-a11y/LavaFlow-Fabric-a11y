@@ -179,6 +179,8 @@ public final class LavaFlowLog {
         } else {
             line.append("；合并白名单(passMergeLabels)=").append(mergeLabels.trim());
         }
+        line.append("；半分辨率界面模糊(halfResBlur)=")
+                .append(dev.lavaflow.minecraft.blur.LavaFlowBlur.status());
         LOGGER.log(System.Logger.Level.INFO, line.toString());
     }
 
