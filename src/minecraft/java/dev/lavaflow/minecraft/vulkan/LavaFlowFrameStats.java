@@ -95,11 +95,9 @@ public final class LavaFlowFrameStats {
     private static long uploadCallsAtReport;
     private static long uploadBytesAtReport;
     private static long indirectNative;
-    private static long indirectExpanded;
     private static long indirectSplit;
     private static long indirectSkipped;
     private static long indirectNativeAtReport;
-    private static long indirectExpandedAtReport;
     private static long indirectSplitAtReport;
     private static long indirectSkippedAtReport;
     private static long submits;
@@ -247,20 +245,14 @@ public final class LavaFlowFrameStats {
     }
 
     /**
-     * Indirect draws issued as one native command. Which of the four indirect counters moves says where a
-     * batch went: native (multiDrawIndirect), expanded (read on the CPU and recorded as plain draws), split
-     * (one indirect command per draw, because the parameters could not be read), skipped (a command that
-     * draws nothing). The units are draw commands, so the four sum to the number of draws the frame asked for.
+     * Indirect draws issued as one native command. Which of the three indirect counters moves says where a
+     * batch went: native (multiDrawIndirect), split (one indirect command per draw), skipped (a command that
+     * draws nothing during multi-draw packing). The units are draw commands, so the three sum to the number
+     * of draws the frame asked for.
      */
     public static void indirectNative(int commands) {
         if (!ENABLED) return;
         indirectNative += commands;
-    }
-
-    /** Indirect draws expanded on the CPU into plain draws. See {@link #indirectNative(int)}. */
-    public static void indirectExpanded(int commands) {
-        if (!ENABLED) return;
-        indirectExpanded += commands;
     }
 
     /** Indirect draws issued as one indirect command each. See {@link #indirectNative(int)}. */
@@ -646,7 +638,6 @@ public final class LavaFlowFrameStats {
         uploadCallsAtReport = uploadCalls;
         uploadBytesAtReport = uploadBytes;
         indirectNativeAtReport = indirectNative;
-        indirectExpandedAtReport = indirectExpanded;
         indirectSplitAtReport = indirectSplit;
         indirectSkippedAtReport = indirectSkipped;
         submitsAtReport = submits;
@@ -708,7 +699,6 @@ public final class LavaFlowFrameStats {
         double uploadKbPerFrame = framesSince == 0 ? 0
                 : (uploadBytes - uploadBytesAtReport) / 1024.0 / (double) framesSince;
         double indirectNativePerFrame = framesSince == 0 ? 0 : (indirectNative - indirectNativeAtReport) / (double) framesSince;
-        double indirectExpandedPerFrame = framesSince == 0 ? 0 : (indirectExpanded - indirectExpandedAtReport) / (double) framesSince;
         double indirectSplitPerFrame = framesSince == 0 ? 0 : (indirectSplit - indirectSplitAtReport) / (double) framesSince;
         double indirectSkippedPerFrame = framesSince == 0 ? 0 : (indirectSkipped - indirectSkippedAtReport) / (double) framesSince;
         double submitsPerFrame = framesSince == 0 ? 0 : (submits - submitsAtReport) / (double) framesSince;
@@ -800,10 +790,9 @@ public final class LavaFlowFrameStats {
                 resumePerFrame, passesPerFrameDiag, mergePerFrame,
                 tmemMappedBytes / 1048576.0, tmemMappedBlocks,
                 tmemGpuBytes / 1048576.0, tmemGpuBlocks));
-        if (indirectNativePerFrame + indirectExpandedPerFrame + indirectSplitPerFrame
-                + indirectSkippedPerFrame > 0) {
-            sync.append(String.format(" indirect=n%.1f/e%.1f/s%.1f/k%.1f", indirectNativePerFrame,
-                    indirectExpandedPerFrame, indirectSplitPerFrame, indirectSkippedPerFrame));
+        if (indirectNativePerFrame + indirectSplitPerFrame + indirectSkippedPerFrame > 0) {
+            sync.append(String.format(" indirect=n%.1f/s%.1f/k%.1f", indirectNativePerFrame,
+                    indirectSplitPerFrame, indirectSkippedPerFrame));
         }
         lines.add(sync.toString());
         StringBuilder mem = new StringBuilder("[lavaflow:mem] ");

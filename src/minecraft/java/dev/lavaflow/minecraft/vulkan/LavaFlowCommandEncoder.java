@@ -90,11 +90,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private boolean transitionBatching;
     /** 本帧是否已经为拷贝发过 WAR 屏障（见 LavaFlowSync.COPY_WAR_BARRIER）。 */
     private boolean warBarrierDoneThisFrame;
-    /**
-     * {@code -Dlavaflow.forceIndirectExpand=true}：间接参数不走设备拷贝，直接写进它自己的常驻映射，
-     * 绘制时在 CPU 上读出来展开成普通绘制。与 26.4 同源。
-     */
-    private static final boolean FORCE_INDIRECT_EXPAND = Boolean.getBoolean("lavaflow.forceIndirectExpand");
     /** -Dlavaflow.narrowCopyBarrier=true 时把通道外延迟屏障换成精确掩码，用来做 A/B。与 26.4 同源。 */
     private static final boolean NARROW_COPY_BARRIER =
             Boolean.getBoolean("lavaflow.narrowCopyBarrier");
@@ -151,8 +146,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     private long recordingSerial = 1;
     private long completedSerial;
     private boolean destroyed;
-    private long readbackScratch;
-    private int readbackScratchBytes;
     // Two timestamp queries per submit slot: the start and the end of that slot's recording. They are read
     // when the slot's fence signals — two frames later, since slots rotate — so the reported GPU time is a
     // frame that has actually finished rather than the one being recorded. Zero when the device cannot time.
@@ -513,26 +506,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
     }
 
     /**
-     * Returns a scratch allocation of at least {@code bytes}, reused across calls.
-     *
-     * <p>Host-visible device memory is typically write-combined, where scattered narrow reads are far
-     * more expensive than one sequential bulk copy. Callers that need to inspect such memory copy the
-     * whole range here first and read from the result, which is ordinary cached memory. Grows
-     * monotonically so the render loop performs no allocation once warm.
-     */
-    long readbackScratch(int bytes) {
-        if (bytes > readbackScratchBytes) {
-            int capacity = Math.max(bytes, Math.max(readbackScratchBytes * 2, 4096));
-            long grown = MemoryUtil.nmemAlignedAlloc(64, capacity);
-            if (grown == NULL) throw new IllegalStateException("Out of memory growing readback scratch");
-            if (readbackScratch != NULL) MemoryUtil.nmemAlignedFree(readbackScratch);
-            readbackScratch = grown;
-            readbackScratchBytes = capacity;
-        }
-        return readbackScratch;
-    }
-
-    /**
      * Waits for a submit fence, logging rather than throwing when it takes a long while. A fence can
      * genuinely need seconds on a thermally throttled phone, and turning a slow frame into an exception
      * kills the game over it. The wait keeps going instead, so a real hang still shows up - as a hang
@@ -578,11 +551,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         if (renderPassOpen) submitRenderPass();
         flushPendingBarriersOut();
         destroyed = true;
-        if (readbackScratch != NULL) {
-            MemoryUtil.nmemAlignedFree(readbackScratch);
-            readbackScratch = NULL;
-            readbackScratchBytes = 0;
-        }
         for (SubmitSlot submitSlot : slots) {
             if (submitSlot == null) continue;
             if (submitSlot.inFlight) {
@@ -1055,12 +1023,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
         long size = source.remaining();
         if (size == 0) return;
         if (size > destination.length()) throw new IllegalArgumentException("Destination buffer slice is too small");
-        if (FORCE_INDIRECT_EXPAND && destination.buffer() instanceof LavaFlowGpuBuffer params
-                && (params.usage() & GpuBuffer.USAGE_INDIRECT_PARAMETERS) != 0
-                && params.writeMappedIfAvailable(destination.offset(), source)) {
-            // 字节已经落在 GPU 读的同一块内存里，主机副本为准；没有设备拷贝，也就没有要等的 TRANSFER。
-            return;
-        }
         // directWrites（默认开，-Dlavaflow.directWrites=false 关）：MAP_WRITE 的缓冲和 uniform
         // 缓冲（Minecraft 的 GlobalSettingsUniform / ProjectionMatrixBuffer 每帧重写它们，但没标
         // MAP_WRITE）直接写进常驻映射，省掉 staging → vkCmdCopyBuffer → 全局屏障这三步。只在通道外可行，
@@ -1136,8 +1098,6 @@ final class LavaFlowCommandEncoder implements CommandEncoderBackend {
             VkBufferCopy.Buffer copy = VkBufferCopy.calloc(1, stack).srcOffset(source.offset())
                     .dstOffset(destination.offset()).size(source.length());
             vkCmdCopyBuffer(commandBuffer, buffer(source).handle(), buffer(destination).handle(), copy);
-            // copy 只是记录，录制时目标的主机内存还是旧内容：不能再用主机捷径读它。
-            if (destination.buffer() instanceof LavaFlowGpuBuffer written) written.markGpuWritten();
             // 诊断：源若是已映射的（transient staging 就是），直接读它即将被拷走的那段字节查一次。
             if (source.buffer() instanceof LavaFlowGpuBuffer readback) {
                 ByteBuffer bytes = readback.mappedView(source.offset(), source.length());
