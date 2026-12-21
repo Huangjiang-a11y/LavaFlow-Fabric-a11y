@@ -20,8 +20,8 @@ public final class LavaFlowBlur {
     public static final String MAIN_TARGET = "minecraft:main";
     /** 原版 blur.json 的通道数。资源包/模组改了这个形状就不碰，按原分辨率走原版路径。 */
     public static final int PASSES = 6;
-    /** 低于这个边长就按原分辨率走，半分辨率在极小窗口上没有意义还可能碰到 0 尺寸目标。 */
-    public static final int MIN_DIMENSION = 32;
+    /** 边长至少 2 才能得到至少 1 像素的半尺寸目标；更小的窗口（含最小化为 0）走原版。 */
+    public static final int MIN_DIMENSION = 2;
 
     /** 本模组注入的类；其他 mixin 配置也盯着这些类时由插件放弃注入，交给对方。 */
     private static final String[] MIXIN_TARGETS = {
