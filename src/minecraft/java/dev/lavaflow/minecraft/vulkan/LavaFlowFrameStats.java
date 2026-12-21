@@ -68,6 +68,8 @@ public final class LavaFlowFrameStats {
     private static int count;
     private static long previousFrameNanos;
     private static long lastReportNanos;
+    /** 本报告窗口实际记录的帧数；与真实经过时间配对算 fps，不受 600 帧滚动窗口跨度影响。 */
+    private static long windowFrames;
     /** 五秒窗口内每份通道的聚合：{份数, 绘制次数, 颜色槽数}。 */
     private static final java.util.Map<String, long[]> passCounts = new java.util.LinkedHashMap<>();
 
@@ -738,6 +740,7 @@ public final class LavaFlowFrameStats {
                 // 不是一帧：中间停过（暂停、切后台、系统卡顿）。丢掉这个样本，并且整窗清空，
                 // 否则这一个样本会在接下来 WINDOW 帧里一直拖着均值。
                 count = 0;
+                windowFrames = 0;
                 lastReportNanos = now;
             } else {
                 if (count < WINDOW) {
@@ -746,12 +749,13 @@ public final class LavaFlowFrameStats {
                     intervals[(int) (totalFrames % WINDOW)] = interval;
                 }
                 totalFrames++;
+                windowFrames++;
             }
         }
         previousFrameNanos = now;
         if (lastReportNanos == 0) lastReportNanos = now;
         if (now - lastReportNanos >= REPORT_INTERVAL_NANOS && count > 1) {
-            report();
+            report(now - lastReportNanos);
             lastReportNanos = now;
         }
         // 慢帧不再每 0.5 秒单独刷一行：记进本窗口，由 report() 汇总成一条。启动与资源上传
@@ -767,6 +771,15 @@ public final class LavaFlowFrameStats {
                         frameMillis, HOT_FRAME_MILLIS));
             }
         }
+    }
+
+    /**
+     * 窗口真实帧率：窗口内呈现的帧数除以实际经过的秒数。以前的 fps= 是 1000/p50，
+     * 拿 600 帧滚动窗口的中位帧时间冒充帧率，加载期一卡顿就报出远高于实际呈现帧数的值。
+     */
+    static double framesPerSecond(long frames, long elapsedNanos) {
+        if (elapsedNanos <= 0) return 0;
+        return frames * 1_000_000_000.0 / elapsedNanos;
     }
 
     /** Frame-timing percentiles for the current report window, in milliseconds. */
@@ -832,7 +845,7 @@ public final class LavaFlowFrameStats {
         descriptorPushesAtReport = descriptorPushes;
     }
 
-    private static void report() {
+    private static void report(long elapsedNanos) {
         long[] sorted = Arrays.copyOf(intervals, count);
         Arrays.sort(sorted);
         double[] timing = computeFrameTiming(sorted);
@@ -843,6 +856,10 @@ public final class LavaFlowFrameStats {
         // Every value is pre-formatted: the logger applies locale formatting to raw numbers, which
         // would put digit-group separators in the output.
         long framesSince = totalFrames - framesAtReport;
+        long framesInWindow = windowFrames;
+        windowFrames = 0;
+        double elapsedSeconds = elapsedNanos / 1e9;
+        double fps = framesPerSecond(framesInWindow, elapsedNanos);
         // 必须在 updateReportBaselines() 之前算：那一步会把基线推到现在，之后再减就恒等于 0。
         double imagePerFrame = framesSince == 0 ? 0
                 : (imageBarriers - imageBarriersAtReport) / (double) framesSince;
@@ -918,9 +935,9 @@ public final class LavaFlowFrameStats {
         double outsideMillisPerFrame = gpuMillisPerFrame - passMillisPerFrame;
         List<String> lines = new ArrayList<>();
         lines.add(String.format(
-                "[lavaflow:frame] %.0fs %d帧 fps=%.1f p50=%.2fms mean=%.2f p99=%.2f min=%.2f"
+                "[lavaflow:frame] %.1fs %d帧 fps=%.1f p50=%.2fms mean=%.2f p99=%.2f min=%.2f"
                         + " gpu=%s outside=%.2f passes=%.1f splits=%.2f",
-                REPORT_INTERVAL_NANOS / 1e9, framesSince, 1000.0 / medianMillis, medianMillis, meanMillis,
+                elapsedSeconds, framesInWindow, fps, medianMillis, meanMillis,
                 p99Millis, minMillis,
                 gpuSamplesSince == 0 ? "-" : String.format("%.2f", gpuMillisPerFrame),
                 outsideMillisPerFrame, passesPerFrame, passSplitsPerFrame));

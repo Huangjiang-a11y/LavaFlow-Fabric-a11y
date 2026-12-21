@@ -1,0 +1,24 @@
+package dev.lavaflow.minecraft.vulkan;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/** 五秒窗口真实帧率的计算：窗口内帧数除以实际经过时间。 */
+class LavaFlowFrameStatsTest {
+    @Test
+    void fpsIsFramesInWindowOverElapsedTime() {
+        // 真机 26.3 日志里 5s 195 帧那一行：真实帧率 39.0，旧算法报 p50 对应的 40.0；
+        // 加载期 5s 121 帧 p50=22.08ms 时旧算法报 45.3，真实只有 24.2。
+        assertEquals(39.0, LavaFlowFrameStats.framesPerSecond(195, 5_000_000_000L), 1e-9);
+        assertEquals(24.2, LavaFlowFrameStats.framesPerSecond(121, 5_000_000_000L), 1e-9);
+        assertEquals(150.0, LavaFlowFrameStats.framesPerSecond(300, 2_000_000_000L), 1e-9);
+    }
+
+    @Test
+    void zeroFramesOrNonPositiveElapsedTimeYieldsZero() {
+        assertEquals(0.0, LavaFlowFrameStats.framesPerSecond(0, 5_000_000_000L), 0.0);
+        assertEquals(0.0, LavaFlowFrameStats.framesPerSecond(10, 0), 0.0);
+        assertEquals(0.0, LavaFlowFrameStats.framesPerSecond(10, -5), 0.0);
+    }
+}
