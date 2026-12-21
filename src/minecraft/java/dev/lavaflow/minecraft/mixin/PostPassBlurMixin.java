@@ -1,6 +1,7 @@
 package dev.lavaflow.minecraft.mixin;
 
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import dev.lavaflow.minecraft.blur.BlurPassScale;
 import net.minecraft.client.renderer.PostPass;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
