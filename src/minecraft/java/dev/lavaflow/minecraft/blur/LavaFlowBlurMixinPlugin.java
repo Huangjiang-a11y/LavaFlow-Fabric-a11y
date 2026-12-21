@@ -11,7 +11,7 @@ import java.util.Set;
 /**
  * 门控半分辨率界面模糊的 mixin：
  * <ul>
- *   <li>{@code -Dlavaflow.halfResBlur=false} 手动关闭；</li>
+ *   <li>默认关闭，{@code -Dlavaflow.halfResBlur=true} 手动开启；</li>
  *   <li>开发开关 {@code -Dlavaflow.disable=true}（保留原版后端对比）时也不动原版模糊；</li>
  *   <li>其他模组的 mixin 配置也声明了 {@code PostChain} 或 {@code PostPass} 时放弃注入，
  *       让对方的修改原样生效。</li>
@@ -27,7 +27,7 @@ public final class LavaFlowBlurMixinPlugin implements IMixinConfigPlugin {
     public void onLoad(String mixinPackage) {
         if (!LavaFlowBlur.propertyEnabled()) {
             enabled = false;
-            LavaFlowBlur.setStatus("关（-Dlavaflow.halfResBlur=false）");
+            LavaFlowBlur.setStatus("关（默认；-Dlavaflow.halfResBlur=true 开启）");
         } else if (Boolean.getBoolean("lavaflow.disable")) {
             enabled = false;
             LavaFlowBlur.setStatus("关（-Dlavaflow.disable=true）");

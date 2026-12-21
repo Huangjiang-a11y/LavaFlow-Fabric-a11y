@@ -14,7 +14,7 @@ import java.util.Collection;
  * 中间 5 份通道的像素量降到 1/4，最后一份全尺寸通道仍做盒式模糊并顺带升采样。
  */
 public final class LavaFlowBlur {
-    /** 手动关闭开关：{@code -Dlavaflow.halfResBlur=false}（缺省开启）。 */
+    /** 手动开启开关：{@code -Dlavaflow.halfResBlur=true}（缺省关闭）。 */
     public static final String ENABLE_PROPERTY = "lavaflow.halfResBlur";
     public static final String CHAIN_ID = "minecraft:blur";
     public static final String MAIN_TARGET = "minecraft:main";
@@ -34,12 +34,12 @@ public final class LavaFlowBlur {
 
     private LavaFlowBlur() {}
 
-    /** 解析开关值：缺省或未写 false/0/off/no 时为开。 */
+    /** 解析开关值：缺省关闭，只有 true/1/on/yes 才开启。 */
     public static boolean parseEnabled(String raw) {
-        if (raw == null) return true;
+        if (raw == null) return false;
         String value = raw.trim();
-        return !(value.equalsIgnoreCase("false") || value.equals("0")
-                || value.equalsIgnoreCase("off") || value.equalsIgnoreCase("no"));
+        return value.equalsIgnoreCase("true") || value.equals("1")
+                || value.equalsIgnoreCase("on") || value.equalsIgnoreCase("yes");
     }
 
     public static boolean propertyEnabled() {
