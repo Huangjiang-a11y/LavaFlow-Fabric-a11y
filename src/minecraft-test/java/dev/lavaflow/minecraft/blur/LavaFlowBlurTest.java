@@ -58,10 +58,10 @@ class LavaFlowBlurTest {
 
     @Test
     void tinyFramesAreLeftAlone() {
-        assertFalse(LavaFlowBlur.usableSize(LavaFlowBlur.MIN_DIMENSION - 1, 100));
-        assertFalse(LavaFlowBlur.usableSize(100, LavaFlowBlur.MIN_DIMENSION - 1));
+        assertFalse(LavaFlowBlur.usableSize(1, 1080), "width 1 would halve to 0");
+        assertFalse(LavaFlowBlur.usableSize(1920, 1), "height 1 would halve to 0");
         assertFalse(LavaFlowBlur.usableSize(0, 0));
-        assertTrue(LavaFlowBlur.usableSize(LavaFlowBlur.MIN_DIMENSION, LavaFlowBlur.MIN_DIMENSION));
+        assertTrue(LavaFlowBlur.usableSize(2, 2), "2x2 is the smallest frame that can be halved");
         assertTrue(LavaFlowBlur.usableSize(1920, 1080));
     }
 
