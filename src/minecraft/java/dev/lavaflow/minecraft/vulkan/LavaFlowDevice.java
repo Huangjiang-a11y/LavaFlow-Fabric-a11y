@@ -110,12 +110,16 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
         LOGGER.log(System.Logger.Level.INFO, "LavaFlow maxTextureSize=" + maxTex
                 + (forcedTex > 0 ? LavaFlowLog.t("（强制指定）", " (forced)") : "")
                 + "; device raw limits.maxImageDimension2D=" + physMaxTex);
-        // Native multi-draw indirect is bounded by the device limit. When the device lacks the
-        // feature the batch is split into single indirect draws (see LavaFlowRenderPass), so nothing
-        // bounds the count in that case -- the same reasoning as maxInterleavedDraws above.
+        // 只有原生 multiDrawIndirect 才值得让 MC 走间接地形路。Minecraft 的
+        // LevelRenderer.multiDrawIndirectAvailable 只看这个上限 > 0 且 nonZeroFirstInstance，
+        // 报 Integer.MAX_VALUE 会让它在没有原生多绘制的设备（Mali-G76：feature=false、
+        // raw limit=1）上仍选 prepareChunkRendersIndirect：CPU 先把命令写进映射缓冲，后端
+        // 读回再逐条展开成 vkCmdDrawIndexed，与直接路下标数量相同却多了打包/回读。
+        // 报 0 让它退回 DrawSeparate，前端直接逐条 drawIndexed，没有间接参数缓冲。
+        // 后端对显式 drawIndexedIndirect(count>1) 的展开仍保留，供其他调用方使用。
         int maxIndirectDraws = context.multiDrawIndirect()
                 ? Math.max(1, limits.maxDrawIndirectCount())
-                : Integer.MAX_VALUE;
+                : 0;
         // 这一行是给"驱动少报 feature"这件事留的证据：multiDrawIndirect 报 false 时我们并排打出设备
         // 自报的 limits.maxDrawIndirectCount。它大于 1 说明硬件层面允许一个间接命令带多条，只是驱动
         // 没把那个 feature 报成 true——两者不一致时，能不能用就是实测问题了，不是推断问题。
