@@ -33,16 +33,19 @@ class LavaFlowBlurTest {
     }
 
     @Test
-    void switchDefaultsToOnAndAcceptsExplicitOffSpellings() {
-        assertTrue(LavaFlowBlur.parseEnabled(null));
-        assertTrue(LavaFlowBlur.parseEnabled(""));
-        assertTrue(LavaFlowBlur.parseEnabled("true"));
-        assertTrue(LavaFlowBlur.parseEnabled("1"));
+    void switchDefaultsToOffAndAcceptsExplicitOnSpellings() {
+        assertFalse(LavaFlowBlur.parseEnabled(null));
+        assertFalse(LavaFlowBlur.parseEnabled(""));
         assertFalse(LavaFlowBlur.parseEnabled("false"));
         assertFalse(LavaFlowBlur.parseEnabled(" FALSE "));
         assertFalse(LavaFlowBlur.parseEnabled("0"));
         assertFalse(LavaFlowBlur.parseEnabled("off"));
         assertFalse(LavaFlowBlur.parseEnabled("No"));
+        assertTrue(LavaFlowBlur.parseEnabled("true"));
+        assertTrue(LavaFlowBlur.parseEnabled(" TRUE "));
+        assertTrue(LavaFlowBlur.parseEnabled("1"));
+        assertTrue(LavaFlowBlur.parseEnabled("on"));
+        assertTrue(LavaFlowBlur.parseEnabled("Yes"));
     }
 
     @Test
