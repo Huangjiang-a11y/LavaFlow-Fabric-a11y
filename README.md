@@ -10,17 +10,17 @@
 
 | 分支 | Minecraft | 当前版本 | 定位 |
 | --- | --- | --- | --- |
-| `26.4` | 26.4（正式版） | 0.1.1-rc | 主开发分支，新特性先落这里 |
-| `26.3` | 26.3 | 0.1.1-rc | 跟随 26.3 稳定版 |
-| `26.2` | 26.2 | 0.1.1-rc | 跟随 26.2 稳定版 |
+| `26.4` | 26.4（正式版） | 1.0.0-alpha | 主开发分支，新特性先落这里 |
+| `26.3` | 26.3 | 1.0.0-alpha | 跟随 26.3 稳定版 |
+| `26.2` | 26.2 | 1.0.0-alpha | 跟随 26.2 稳定版 |
 
-当前分支：**`26.2`**，目标 Minecraft **26.2**，版本 **0.1.1-rc**。
+当前分支：**`26.2`**，目标 Minecraft **26.2**，版本 **1.0.0-alpha**。
 
 LavaFlow 是 Minecraft Blaze3D API 的实验性 Vulkan 1.1 图形后端。它用 LavaFlow 自有的 LWJGL Vulkan 实现替换了实际执行的 Blaze3D 渲染路径，并且从不调用 OpenGL。
 
 ## 快速开始
 
-1. 取本分支的构建产物：`lavaflow-26.2-0.1.1-rc.jar`（Release 页面或 CI 产物）。
+1. 取本分支的构建产物：`lavaflow-26.2-1.0.0-alpha.jar`（Release 页面或 CI 产物）。
 2. 放进该实例的 `mods` 目录。
 3. 把实例的图形 API 选为 Vulkan，用 Java 25 启动。
 4. 出问题先看 `logs/latest.log` 里以 `[LavaFlow` 开头的行；诊断开关见「验证与诊断」。
@@ -192,7 +192,7 @@ Sodium 通过检测 Minecraft 自有的 `VulkanDevice` 来选择后端，因此�
 gradle --no-daemon clean check jar installDist
 ```
 
-`src/test`（纯逻辑）与 `src/minecraft-test`（需 Blaze3D 类，挂在 `check` 上；`gradle test` 不跑后者）由 `check` 一起跑；产物在 `build/libs/lavaflow-26.2-0.1.0-fix.jar`。
+`src/test`（纯逻辑）与 `src/minecraft-test`（需 Blaze3D 类，挂在 `check` 上；`gradle test` 不跑后者）由 `check` 一起跑；产物在 `build/libs/lavaflow-26.2-1.0.0-alpha.jar`。
 
 CI 会在 lavapipe 上开着验证层真跑渲染器 600 帧，断言“验证层确实应答”（需要 `mesa-vulkan-drivers`、`vulkan-validationlayers` 与 `xvfb`），不是退出码为 0。
 
@@ -269,7 +269,7 @@ rendering、push descriptors、multi-draw indirect、非 solid fill mode、顶�
 
 ## 在 Fabric 上安装
 
-1. 将 `build/libs/lavaflow-26.2-0.1.7-beta.jar` 复制到 Minecraft 26.2 实例的 `mods` 目录。
+1. 将 `build/libs/lavaflow-26.2-1.0.0-alpha.jar` 复制到 Minecraft 26.2 实例的 `mods` 目录。
 2. 选择 Vulkan 作为实例的图形后端。
 3. 使用 Java 25 启动 Minecraft。
 
