@@ -10,15 +10,15 @@
 
 | 分支 | Minecraft | 当前版本 | 定位 |
 | --- | --- | --- | --- |
-| `26.4` | 26.4.1 | 0.1.0-fix | 主开发分支，新特性先落这里 |
-| `26.3` | 26.3 | 0.1.1-rc | 跟随 26.3 稳定版 |
-| `26.2` | 26.2 | 0.1.1-rc | 跟随 26.2 稳定版 |
+| `26.4` | 26.4.1 | 1.0.0-alpha | 主开发分支，新特性先落这里 |
+| `26.3` | 26.3 | 1.0.0-alpha | 跟随 26.3 稳定版 |
+| `26.2` | 26.2 | 1.0.0-alpha | 跟随 26.2 稳定版 |
 
 LavaFlow 是 Minecraft Blaze3D API 的实验性 Vulkan 1.1 图形后端。它用 LavaFlow 自有的 LWJGL Vulkan 实现替换了实际执行的 Blaze3D 渲染路径，并且从不调用 OpenGL。
 
 ## 快速开始
 
-1. 取对应分支的构建产物：`lavaflow-<Minecraft 版本>-0.1.1-rc.jar`（Release 页面或 CI 产物）。
+1. 取对应分支的构建产物：`lavaflow-<Minecraft 版本>-1.0.0-alpha.jar`（Release 页面或 CI 产物）。
 2. 放进该实例的 `mods` 目录。
 3. 把实例的图形 API 选为 Vulkan，用 Java 25 启动。
 4. 出问题先看 `logs/latest.log` 里以 `[LavaFlow` 开头的行；诊断开关见[验证与诊断](#验证与诊断)。
@@ -317,7 +317,7 @@ gradle --no-daemon clean check jar
 
 为什么 26.4 要用 Loom 1.19.7、Gradle 9.8：26.4 正式版及其 RC 把 78 个依赖改成了 `3.4.3-mojang` 这类 Mojang fork 后缀，Loom 1.18 把版本号按 `.` 切段转 int 就会抛 `NumberFormatException`，构建在配置阶段直接挂。Cargo 插件 id 因此用 `resolutionStrategy` 映射到 `net.fabricmc:fabric-loom`，wrapper 与 CI 的 `gradle-version` 一起升到 9.8.2。
 
-产物输出至 `build/libs/lavaflow-26.4.1-0.1.0-fix.jar`；版本号与提交由 `lavaflow-version.txt` 打进 JAR（启动时 `[lavaflow:config] build ...` 一行可见）。
+产物输出至 `build/libs/lavaflow-26.4.1-1.0.0-alpha.jar`；版本号与提交由 `lavaflow-version.txt` 打进 JAR（启动时 `[lavaflow:config] build ...` 一行可见）。
 
 GitHub Actions 对推送/PR/手动触发执行 `gradle --no-daemon clean check jar installDist`，并在 lavapipe 上开着验证层真跑一次渲染器 600 帧：断言“验证层确实应答”，不是退出码为 0（见 smoke 一节）。
 
@@ -408,7 +408,7 @@ Mali-G76 实测（渲染距离 2 区块，故 fps 不代表正常视距）：加
 
 ## 在 Fabric 上安装
 
-1. 将 `build/libs/lavaflow-26.4-0.1.1-rc.jar` 复制到 Minecraft 26.4 实例的 `mods` 目录。
+1. 将 `build/libs/lavaflow-26.4.1-1.0.0-alpha.jar` 复制到 Minecraft 26.4 实例的 `mods` 目录。
 2. 选择 Vulkan 作为实例的图形后端。
 3. 使用 Java 25 启动 Minecraft。
 
