@@ -38,6 +38,11 @@ ACCESSOR = re.compile(r"@(Accessor|Invoker)\(\s*(?:value\s*=\s*)?\"([^\"]+)\"")
 # when the mixin is applied, which is a startup error.
 ACCESSOR_DECL = re.compile(r"@(Accessor|Invoker)\(\s*(?:value\s*=\s*)?\"([^\"]+)\"\s*\)([^;]{0,200}?)[;)]")
 IMPORT = re.compile(r"^import\s+(?:static\s+)?([A-Za-z0-9_.$]+)\s*;", re.M)
+# 界面模糊的三个 mixin 由插件 getMixins() 动态返回（默认关闭/冲突时取消注入），不在 JSON 的 client 列表里。
+# 仍然从插件源码取出这份名单，让下面的目标解析检查覆盖它们。
+DYNAMIC_PLUGIN = "src/minecraft/java/dev/lavaflow/minecraft/blur/LavaFlowBlurMixinPlugin.java"
+PLUGIN_MIXINS = re.compile(r"\bMIXINS\s*=\s*List\.of\(([^)]*)\)", re.S)
+STRING_LITERAL = re.compile(r'"([^"]+)"')
 
 
 def config_names():
@@ -49,6 +54,10 @@ def config_names():
         for bucket in ("mixins", "client", "server"):
             for entry in cfg.get(bucket, []):
                 out.add(entry.split("$")[0])
+    if os.path.exists(DYNAMIC_PLUGIN):
+        match = PLUGIN_MIXINS.search(open(DYNAMIC_PLUGIN).read())
+        if match:
+            out.update(STRING_LITERAL.findall(match.group(1)))
     return out
 
 

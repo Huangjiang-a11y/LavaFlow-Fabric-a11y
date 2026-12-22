@@ -16,10 +16,20 @@ import java.util.Set;
  *   <li>其他模组的 mixin 配置也声明了 {@code PostChain} 或 {@code PostPass} 时放弃注入，
  *       让对方的修改原样生效。</li>
  * </ul>
+ * 三个 mixin 不写在 {@code lavaflow-blur.mixins.json} 的 {@code client} 列表里，而是由
+ * {@link #getMixins()} 返回：Mixin 在 {@code acceptTargets} 之前就按 JSON 列表构造目标并调用
+ * {@code shouldApplyMixin}，JSON 里直接列出的 mixin 等到 {@code acceptTargets} 发现冲突时已经晚了；
+ * {@code getMixins()} 在 {@code acceptTargets} 之后的 {@code postInitialise} 才调用，默认关闭或冲突时
+ * 返回空列表，才是真正不注入。
  * 另外运行期还有一道链结构检查（见 {@link LavaFlowBlur#vanillaBlurShape}）：即使链被资源包或
  * 不碰这两个类的模组改了形状，也只会退回原版全分辨率路径。
  */
 public final class LavaFlowBlurMixinPlugin implements IMixinConfigPlugin {
+    private static final List<String> MIXINS = List.of(
+            "PostChainBlurMixin",
+            "PostPassBlurAccessor",
+            "PostPassBlurMixin");
+
     private boolean enabled;
     private boolean conflictChecked;
 
@@ -54,7 +64,9 @@ public final class LavaFlowBlurMixinPlugin implements IMixinConfigPlugin {
     }
 
     @Override public String getRefMapperConfig() { return null; }
-    @Override public List<String> getMixins() { return Collections.emptyList(); }
+    @Override public List<String> getMixins() {
+        return enabled ? MIXINS : Collections.emptyList();
+    }
     @Override public void preApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {}
     @Override public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {}
 }

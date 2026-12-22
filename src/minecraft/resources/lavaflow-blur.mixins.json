@@ -4,11 +4,7 @@
   "compatibilityLevel": "JAVA_25",
   "package": "dev.lavaflow.minecraft.mixin",
   "plugin": "dev.lavaflow.minecraft.blur.LavaFlowBlurMixinPlugin",
-  "client": [
-    "PostChainBlurMixin",
-    "PostPassBlurAccessor",
-    "PostPassBlurMixin"
-  ],
+  "client": [],
   "injectors": {
     "defaultRequire": 1
   }
