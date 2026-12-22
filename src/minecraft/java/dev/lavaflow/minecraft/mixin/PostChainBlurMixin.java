@@ -12,9 +12,9 @@ import net.minecraft.client.renderer.PostPass;
 import net.minecraft.client.renderer.Projection;
 import net.minecraft.client.renderer.ProjectionMatrixBuffer;
 import net.minecraft.resources.Identifier;
-import org.joml.Vector4f;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -39,6 +39,8 @@ import java.util.Set;
  */
 @Mixin(PostChain.class)
 abstract class PostChainBlurMixin {
+    @Unique private boolean lavaflow$blurShapeChecked;
+    @Unique private boolean lavaflow$blurShapeValid;
     @Shadow private List<PostPass> passes;
     @Shadow private Map<Identifier, PostChainConfig.InternalTarget> internalTargets;
     @Shadow private Set<Identifier> externalTargets;
@@ -49,6 +51,64 @@ abstract class PostChainBlurMixin {
     private void lavaflow$halfResBlur(FrameGraphBuilder graph, int width, int height,
                                       PostChain.TargetBundle targets, CallbackInfo callback) {
         if (!LavaFlowBlur.usableSize(width, height)) return;
+        if (!lavaflow$blurShapeChecked) {
+            lavaflow$blurShapeChecked = true;
+            lavaflow$blurShapeValid = lavaflow$vanillaBlurShape();
+            if (!lavaflow$blurShapeValid && LavaFlowBlur.noteShapeFallback()) {
+                LavaFlowBlur.setStatus("关（minecraft:blur 链结构与原版不同）");
+                dev.lavaflow.minecraft.vulkan.LavaFlowLog.warn("blur",
+                        "minecraft:blur 链结构与原版不同，半分辨率界面模糊对它保持关闭（按原分辨率执行）");
+            }
+        }
+        if (!lavaflow$blurShapeValid) return;
+        int count = passes.size();
+
+        projection.setSize(width, height);
+        // GpuBufferSlice 的包名在 26.2（blaze3d）与 26.3/26.4（renderpearl）不同，用 var 避免各分支分叉。
+        var projectionSlice = projectionMatrixBuffer.getBuffer(projection);
+        Identifier mainId = PostChain.MAIN_TARGET_ID;
+        Identifier swapId = internalTargets.keySet().iterator().next();
+        ResourceHandle<RenderTarget> mainHandle = targets.getOrThrow(mainId);
+        HashMap<Identifier, ResourceHandle<RenderTarget>> routed = new HashMap<>();
+        routed.put(mainId, mainHandle);
+        int halfWidth = LavaFlowBlur.half(width);
+        int halfHeight = LavaFlowBlur.half(height);
+        // 只分配颜色附件、不清屏也不带深度：每个模糊通道都会覆盖整张目标，shader 也不读写深度。
+        // clearColor 为空、depth 为空时 RenderTargetDescriptor.prepare() 不做清除，allocate() 不建深度纹理。
+        RenderTargetDescriptor descriptor = new RenderTargetDescriptor(halfWidth, halfHeight,
+                new RenderTargetDescriptor.TextureProperties(null,
+                        com.mojang.renderpearl.api.GpuFormat.RGBA8_UNORM),
+                null);
+        routed.put(swapId, graph.createInternal("lavaflow:blur_swap_half", descriptor));
+        ResourceHandle<RenderTarget> mainHalf = null;
+        int last = count - 1;
+        for (int i = 0; i < count; i++) {
+            PostPass pass = passes.get(i);
+            // 从第 1 份起输入都是半尺寸目标：把 InSize 报成 2 倍，采样步长回到 1 屏幕像素，
+            // 模糊半径与原版一致（见 PostPassBlurMixin）。
+            ((BlurPassScale) pass).lavaflow$setScaleInSize(LavaFlowBlur.scaleInSize(i));
+            Identifier output = ((PostPassBlurAccessor) pass).lavaflow$outputTargetId();
+            if (mainId.equals(output)) {
+                if (i == last) {
+                    // 最后一通道写回真正的外部目标，供 GUI after blur 采样。
+                    routed.put(mainId, mainHandle);
+                } else if (mainHalf == null) {
+                    // 中间的 main 写入改到第二个半尺寸目标；之后各轮沿用版本链里的句柄，不能再重置。
+                    mainHalf = graph.createInternal("lavaflow:blur_main_half", descriptor);
+                    routed.put(mainId, mainHalf);
+                }
+            }
+            pass.addToFrame(graph, routed, projectionSlice);
+        }
+        for (Identifier id : externalTargets) {
+            targets.replace(id, routed.get(id));
+        }
+        callback.cancel();
+    }
+
+    /** 只校验一次链结构：PostChain 加载后 passes 与目标表不再变化，避免每帧分配临时数组和字符串。 */
+    @Unique
+    private boolean lavaflow$vanillaBlurShape() {
         int count = passes.size();
         String[] names = new String[count];
         String[] inputs = new String[count];
@@ -77,55 +137,6 @@ abstract class PostChainBlurMixin {
         String[] externals = new String[externalTargets.size()];
         int externalIndex = 0;
         for (Identifier id : externalTargets) externals[externalIndex++] = id.toString();
-        if (!LavaFlowBlur.vanillaBlurShape(count, names, inputs, outputs, internal, externals)) {
-            if (LavaFlowBlur.noteShapeFallback()) {
-                LavaFlowBlur.setStatus("关（minecraft:blur 链结构与原版不同）");
-                dev.lavaflow.minecraft.vulkan.LavaFlowLog.warn("blur",
-                        "minecraft:blur 链结构与原版不同，半分辨率界面模糊对它保持关闭（按原分辨率执行）");
-            }
-            return;
-        }
-
-        projection.setSize(width, height);
-        // GpuBufferSlice 的包名在 26.2（blaze3d）与 26.3/26.4（renderpearl）不同，用 var 避免各分支分叉。
-        var projectionSlice = projectionMatrixBuffer.getBuffer(projection);
-        Identifier mainId = PostChain.MAIN_TARGET_ID;
-        Identifier swapId = internalTargets.keySet().iterator().next();
-        ResourceHandle<RenderTarget> mainHandle = targets.getOrThrow(mainId);
-        HashMap<Identifier, ResourceHandle<RenderTarget>> routed = new HashMap<>();
-        routed.put(mainId, mainHandle);
-        int halfWidth = LavaFlowBlur.half(width);
-        int halfHeight = LavaFlowBlur.half(height);
-        // 26.3/26.4 的 RenderTargetDescriptor 用 (w, h, color TextureProperties, depth TextureProperties)；
-        // 默认深度附件与原版内部目标一致。
-        RenderTargetDescriptor descriptor = new RenderTargetDescriptor(halfWidth, halfHeight,
-                new RenderTargetDescriptor.TextureProperties(new Vector4f(0.0f, 0.0f, 0.0f, 0.0f),
-                        com.mojang.renderpearl.api.GpuFormat.RGBA8_UNORM),
-                RenderTargetDescriptor.TextureProperties.DEFAULT_DEPTH);
-        routed.put(swapId, graph.createInternal("lavaflow:blur_swap_half", descriptor));
-        ResourceHandle<RenderTarget> mainHalf = null;
-        int last = count - 1;
-        for (int i = 0; i < count; i++) {
-            PostPass pass = passes.get(i);
-            // 从第 1 份起输入都是半尺寸目标：把 InSize 报成 2 倍，采样步长回到 1 屏幕像素，
-            // 模糊半径与原版一致（见 PostPassBlurMixin）。
-            ((BlurPassScale) pass).lavaflow$setScaleInSize(LavaFlowBlur.scaleInSize(i));
-            Identifier output = ((PostPassBlurAccessor) pass).lavaflow$outputTargetId();
-            if (mainId.equals(output)) {
-                if (i == last) {
-                    // 最后一通道写回真正的外部目标，供 GUI after blur 采样。
-                    routed.put(mainId, mainHandle);
-                } else if (mainHalf == null) {
-                    // 中间的 main 写入改到第二个半尺寸目标；之后各轮沿用版本链里的句柄，不能再重置。
-                    mainHalf = graph.createInternal("lavaflow:blur_main_half", descriptor);
-                    routed.put(mainId, mainHalf);
-                }
-            }
-            pass.addToFrame(graph, routed, projectionSlice);
-        }
-        for (Identifier id : externalTargets) {
-            targets.replace(id, routed.get(id));
-        }
-        callback.cancel();
+        return LavaFlowBlur.vanillaBlurShape(count, names, inputs, outputs, internal, externals);
     }
 }
