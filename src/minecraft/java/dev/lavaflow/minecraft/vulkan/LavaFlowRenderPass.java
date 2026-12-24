@@ -872,6 +872,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
                         MemoryUtil.memGetInt(record + VkMultiDrawIndexedInfoEXT.VERTEXOFFSET),
                         firstInstance);
                 record += VkMultiDrawIndexedInfoEXT.SIZEOF;
+                LavaFlowFrameStats.multiDrawEmulated(1);
             }
             return;
         }
@@ -882,6 +883,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
             int indexCount = indexInfo.get(record + INDEXED_INFO_INDEX_COUNT);
             int vertexOffset = indexInfo.get(record + INDEXED_INFO_VERTEX_OFFSET);
             vkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
+            LavaFlowFrameStats.multiDrawEmulated(1);
         }
     }
     /**
@@ -925,7 +927,7 @@ final class LavaFlowRenderPass implements RenderPassBackend, LavaFlowVulkanPass 
                 vertexOffset = indexInfo.get(record + INDEXED_INFO_VERTEX_OFFSET);
             }
             if (indexCount <= 0) {
-                LavaFlowFrameStats.indirectSkipped(1);
+                LavaFlowFrameStats.multiDrawSkipped(1);
                 continue;
             }
             packedCommands.putInt(indexCount).putInt(instanceCount)

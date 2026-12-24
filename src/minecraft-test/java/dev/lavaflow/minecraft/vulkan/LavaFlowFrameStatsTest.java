@@ -3,6 +3,7 @@ package dev.lavaflow.minecraft.vulkan;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** 五秒窗口真实帧率的计算：窗口内帧数除以实际经过时间。 */
 class LavaFlowFrameStatsTest {
@@ -20,5 +21,35 @@ class LavaFlowFrameStatsTest {
         assertEquals(0.0, LavaFlowFrameStats.framesPerSecond(0, 5_000_000_000L), 0.0);
         assertEquals(0.0, LavaFlowFrameStats.framesPerSecond(10, 0), 0.0);
         assertEquals(0.0, LavaFlowFrameStats.framesPerSecond(10, -5), 0.0);
+    }
+
+    @Test
+    void multiDrawEmulationIsSeparateFromIndirectCounters() {
+        assertTrue(LavaFlowFrameStats.enabled(),
+                "计数由 -Dlavaflow.frameStats=true 门控，关着时断言会空过");
+        long mdBefore = LavaFlowFrameStats.multiDrawEmulatedTotal();
+        long mdSkipBefore = LavaFlowFrameStats.multiDrawSkippedTotal();
+        long indNativeBefore = LavaFlowFrameStats.indirectNativeTotal();
+        long indSplitBefore = LavaFlowFrameStats.indirectSplitTotal();
+        long indSkipBefore = LavaFlowFrameStats.indirectSkippedTotal();
+
+        LavaFlowFrameStats.multiDrawEmulated(2);
+        LavaFlowFrameStats.multiDrawSkipped(1);
+        assertEquals(2, LavaFlowFrameStats.multiDrawEmulatedTotal() - mdBefore);
+        assertEquals(1, LavaFlowFrameStats.multiDrawSkippedTotal() - mdSkipBefore);
+        assertEquals(0, LavaFlowFrameStats.indirectNativeTotal() - indNativeBefore);
+        assertEquals(0, LavaFlowFrameStats.indirectSplitTotal() - indSplitBefore);
+        assertEquals(0, LavaFlowFrameStats.indirectSkippedTotal() - indSkipBefore);
+
+        long mdBefore2 = LavaFlowFrameStats.multiDrawEmulatedTotal();
+        long mdSkipBefore2 = LavaFlowFrameStats.multiDrawSkippedTotal();
+        LavaFlowFrameStats.indirectNative(3);
+        LavaFlowFrameStats.indirectSplit(1);
+        LavaFlowFrameStats.indirectSkipped(1);
+        assertEquals(3, LavaFlowFrameStats.indirectNativeTotal() - indNativeBefore);
+        assertEquals(1, LavaFlowFrameStats.indirectSplitTotal() - indSplitBefore);
+        assertEquals(1, LavaFlowFrameStats.indirectSkippedTotal() - indSkipBefore);
+        assertEquals(0, LavaFlowFrameStats.multiDrawEmulatedTotal() - mdBefore2);
+        assertEquals(0, LavaFlowFrameStats.multiDrawSkippedTotal() - mdSkipBefore2);
     }
 }
