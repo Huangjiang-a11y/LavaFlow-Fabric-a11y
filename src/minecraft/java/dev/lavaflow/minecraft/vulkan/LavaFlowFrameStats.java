@@ -159,6 +159,11 @@ public final class LavaFlowFrameStats {
     private static long indirectExpandedAtReport;
     private static long indirectSplitAtReport;
     private static long indirectSkippedAtReport;
+    /** multiDrawIndexed 的交错记录被逐条降级成普通绘制/跳过的次数，与 indirect 统计分开。 */
+    private static long multiDrawEmulated;
+    private static long multiDrawSkipped;
+    private static long multiDrawEmulatedAtReport;
+    private static long multiDrawSkippedAtReport;
     private static long submits;
     private static long submitsAtReport;
     private static long framesAtReport;
@@ -336,10 +341,11 @@ public final class LavaFlowFrameStats {
     /** Counts one wide memory barrier emitted after buffer copies. */
 
     /**
-     * Indirect draws issued as one native command. Which of the four indirect counters moves says where a
-     * batch went: native (multiDrawIndirect), expanded (read on the CPU and recorded as plain draws), split
-     * (one indirect command per draw, because the parameters could not be read), skipped (a command that draws
-     * nothing). The units are draw commands, so the four sum to the number of draws the frame asked for.
+     * Indirect draws ({@code drawIndexedIndirect} / {@code drawIndirect}, not interleaved
+     * {@code multiDrawIndexed}) issued as one native command. Which of the four indirect counters moves
+     * says where a batch went: native (multiDrawIndirect), expanded (read on the CPU and recorded as
+     * plain draws), split (one indirect command per draw, because the parameters could not be read),
+     * skipped (a command that draws nothing). The units are draw commands.
      */
     public static void indirectNative(int commands) {
         if (!ENABLED) return;
@@ -400,6 +406,22 @@ public final class LavaFlowFrameStats {
     public static void indirectSkipped(int commands) {
         if (!ENABLED) return;
         indirectSkipped += commands;
+    }
+
+    /**
+     * Interleaved {@code multiDrawIndexed} records issued as individual plain draws because the device
+     * lacks native multi-draw and packing did not apply. Kept separate from indirect counters: these
+     * callers passed CPU records, not an indirect parameter buffer.
+     */
+    public static void multiDrawEmulated(int records) {
+        if (!ENABLED) return;
+        multiDrawEmulated += records;
+    }
+
+    /** Interleaved {@code multiDrawIndexed} records dropped because they draw nothing. */
+    public static void multiDrawSkipped(int records) {
+        if (!ENABLED) return;
+        multiDrawSkipped += records;
     }
 
     /** 记一笔主机到设备的缓冲上传：{@code writeToBuffer} 的实际字节数。 */
@@ -643,6 +665,12 @@ public final class LavaFlowFrameStats {
     static long gpuFramesTotal() { return gpuFrames; }
     static double gpuMillisTotal() { return gpuMillis; }
     static long descriptorPushesTotal() { return descriptorPushes; }
+    static long indirectNativeTotal() { return indirectNative; }
+    static long indirectExpandedTotal() { return indirectExpanded; }
+    static long indirectSplitTotal() { return indirectSplit; }
+    static long indirectSkippedTotal() { return indirectSkipped; }
+    static long multiDrawEmulatedTotal() { return multiDrawEmulated; }
+    static long multiDrawSkippedTotal() { return multiDrawSkipped; }
 
     /** Counts one retired texture, so texture churn can be told apart from view-only churn. */
     public static void textureRetired() {
@@ -824,6 +852,8 @@ public final class LavaFlowFrameStats {
         pipelineNanosAtReport = pipelineNanos;
         indirectSplitAtReport = indirectSplit;
         indirectSkippedAtReport = indirectSkipped;
+        multiDrawEmulatedAtReport = multiDrawEmulated;
+        multiDrawSkippedAtReport = multiDrawSkipped;
         submitsAtReport = submits;
         retiredBuffersAtReport = retiredBuffers;
         retiredViewsAtReport = retiredViews;
@@ -887,6 +917,8 @@ public final class LavaFlowFrameStats {
         double indirectExpandedPerFrame = framesSince == 0 ? 0 : (indirectExpanded - indirectExpandedAtReport) / (double) framesSince;
         double indirectSplitPerFrame = framesSince == 0 ? 0 : (indirectSplit - indirectSplitAtReport) / (double) framesSince;
         double indirectSkippedPerFrame = framesSince == 0 ? 0 : (indirectSkipped - indirectSkippedAtReport) / (double) framesSince;
+        double multiDrawEmulatedPerFrame = framesSince == 0 ? 0 : (multiDrawEmulated - multiDrawEmulatedAtReport) / (double) framesSince;
+        double multiDrawSkippedPerFrame = framesSince == 0 ? 0 : (multiDrawSkipped - multiDrawSkippedAtReport) / (double) framesSince;
         double submitsPerFrame = framesSince == 0 ? 0 : (submits - submitsAtReport) / (double) framesSince;
         long bindsSince = pipelineBinds - pipelineBindsAtReport;
         long rebindsSince = pipelineRebinds - pipelineRebindsAtReport;
@@ -1007,6 +1039,10 @@ public final class LavaFlowFrameStats {
                 + indirectSkippedPerFrame > 0) {
             sync.append(String.format(" indirect=n%.1f/e%.1f/s%.1f/k%.1f", indirectNativePerFrame,
                     indirectExpandedPerFrame, indirectSplitPerFrame, indirectSkippedPerFrame));
+        }
+        if (multiDrawEmulatedPerFrame + multiDrawSkippedPerFrame > 0) {
+            sync.append(String.format(" multidraw=e%.1f/k%.1f",
+                    multiDrawEmulatedPerFrame, multiDrawSkippedPerFrame));
         }
         lines.add(sync.toString());
         StringBuilder mem = new StringBuilder("[lavaflow:mem] ");

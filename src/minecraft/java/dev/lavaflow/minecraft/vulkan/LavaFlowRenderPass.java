@@ -1620,7 +1620,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             for (int draw = 0; draw < drawCount; draw++) {
                 int arrayIndexCount = MemoryUtil.memGetInt(record + VkMultiDrawIndexedInfoEXT.INDEXCOUNT);
                 if (drawsNothing(arrayIndexCount, instanceCount)) {
-                    LavaFlowFrameStats.indirectSkipped(1);
+                    LavaFlowFrameStats.multiDrawSkipped(1);
                     record += VkMultiDrawIndexedInfoEXT.SIZEOF;
                     continue;
                 }
@@ -1631,7 +1631,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                         MemoryUtil.memGetInt(record + VkMultiDrawIndexedInfoEXT.VERTEXOFFSET),
                         firstInstance);
                 record += VkMultiDrawIndexedInfoEXT.SIZEOF;
-                LavaFlowFrameStats.indirectExpanded(1);
+                LavaFlowFrameStats.multiDrawEmulated(1);
             }
             return;
         }
@@ -1642,11 +1642,11 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             int indexCount = indexInfo.get(record + INDEXED_INFO_INDEX_COUNT);
             int vertexOffset = indexInfo.get(record + INDEXED_INFO_VERTEX_OFFSET);
             if (drawsNothing(indexCount, instanceCount)) {
-                LavaFlowFrameStats.indirectSkipped(1);
+                LavaFlowFrameStats.multiDrawSkipped(1);
                 continue;
             }
             vkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
-            LavaFlowFrameStats.indirectExpanded(1);
+            LavaFlowFrameStats.multiDrawEmulated(1);
         }
     }
     /**
@@ -1700,7 +1700,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                 vertexOffset = indexInfo.get(record + INDEXED_INFO_VERTEX_OFFSET);
             }
             if (drawsNothing(indexCount, instanceCount)) {
-                LavaFlowFrameStats.indirectSkipped(1);
+                LavaFlowFrameStats.multiDrawSkipped(1);
                 continue;
             }
             packedCommands.putInt(indexCount).putInt(instanceCount)
