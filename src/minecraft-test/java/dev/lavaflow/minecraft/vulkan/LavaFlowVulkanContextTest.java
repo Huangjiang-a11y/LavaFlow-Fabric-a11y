@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.lwjgl.glfw.GLFW.*;
 import static org.lwjgl.system.MemoryUtil.NULL;
@@ -64,6 +65,14 @@ class LavaFlowVulkanContextTest {
                 assertFalse(context.multiDrawIndirect(), "baselineDevice 应关闭 multi-draw indirect");
                 assertFalse(context.fillModeNonSolid(), "baselineDevice 应关闭非 solid 填充模式");
                 assertFalse(context.vertexAttributeDivisor(), "baselineDevice 应关闭顶点属性除数");
+                assertTrue(context.featureLevel() >= VK_MAKE_VERSION(1, 1, 0),
+                        "CI 的 loader/设备应至少支持 Vulkan 1.1；1.0 由 forceVulkanVersion=1.0 用例覆盖");
+                assertTrue(context.maxSpirvVersion() >= 0x00010300,
+                        "Vulkan 1.1+ 设备至少接受 SPIR-V 1.3");
+                String info = LavaFlowDevice.driverInfo(context);
+                assertTrue(info.startsWith(VK_VERSION_MAJOR(context.instanceApiVersion()) + "."
+                        + VK_VERSION_MINOR(context.instanceApiVersion()) + " (device "),
+                        "driverInfo 应上报真实实例版本而不是写死 1.1：" + info);
 
                 // 内存堆与类型只读一次并缓存。缓存没填上时，堆大小会是 0、类型查找会抛——所以这两条
                 // 断言覆盖的是"表真的读到了"，而不只是"方法没崩"。
@@ -76,6 +85,51 @@ class LavaFlowVulkanContextTest {
                 assertNotNull(properties, "上下文未暴露物理设备属性");
                 assertEquals(properties.deviceNameString(), context.deviceName(),
                         "deviceName 应与物理设备属性一致");
+            }
+        } finally {
+            if (window != NULL) {
+                glfwDestroyWindow(window);
+            }
+            restore(saved);
+        }
+    }
+
+    @Test
+    void startsOnAForcedVulkan10Instance() throws IOException {
+        assumeTrue(displayAvailable(), "需要显示服务器才能创建窗口（本地可用 xvfb-run）");
+
+        long window = NULL;
+        Map<String, String> saved = setSwitches(Map.of(
+                "lavaflow.forceVulkanVersion", "1.0",
+                "java.awt.headless", "false"));
+        try {
+            LavaFlowTestSupport.ensureGlfw();
+            exposeVulkanLoaderToLwjgl();
+            glfwDefaultWindowHints();
+            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+            window = glfwCreateWindow(320, 240, "LavaFlow vk1.0 context test", NULL, NULL);
+            assertNotEquals(NULL, window, "无法创建 GLFW 窗口");
+
+            try (LavaFlowVulkanContext context = new LavaFlowVulkanContext(window)) {
+                assertEquals(VK_MAKE_VERSION(1, 0, 0), context.instanceApiVersion(),
+                        "forceVulkanVersion=1.0 应把实例钉在 1.0");
+                assertEquals(VK_MAKE_VERSION(1, 0, 0), context.featureLevel(),
+                        "1.0 实例的有效版本级也必须是 1.0");
+                assertFalse(context.core13(), "1.0 实例不能调用核心 1.3 入口");
+                assertFalse(context.synchronization2Core(), "1.0 实例不能启用核心 synchronization2");
+                assertEquals(0x00010000, context.maxSpirvVersion(),
+                        "Vulkan 1.0 设备只接受 SPIR-V 1.0 模块");
+                assertTrue(LavaFlowDevice.driverInfo(context).startsWith("1.0 (device "),
+                        "driverInfo 必须按实际实例版本上报 1.0：" + LavaFlowDevice.driverInfo(context));
+                assertTrue(context.maxMemoryAllocationSize() > 0,
+                        "没有 maintenance3 查询路径时也必须回退到堆大小而不是 0");
+                if (context.dynamicRendering()) {
+                    assertTrue(context.enabledExtensions().contains("VK_KHR_dynamic_rendering"),
+                            "1.0 上启用动态渲染必须真的存在该扩展");
+                    assertFalse(context.dynamicRenderingCore(),
+                            "1.0 实例上的动态渲染只能走扩展路径");
+                }
             }
         } finally {
             if (window != NULL) {

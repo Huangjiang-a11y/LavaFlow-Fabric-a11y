@@ -14,9 +14,8 @@ import static org.lwjgl.system.MemoryUtil.NULL;
 import static org.lwjgl.vulkan.KHRSurface.*;
 import static org.lwjgl.vulkan.KHRSwapchain.*;
 import static org.lwjgl.vulkan.VK10.*;
-import static org.lwjgl.vulkan.VK11.VK_API_VERSION_1_1;
 
-/** Owns LavaFlow's Minecraft-independent Vulkan 1.1 clear-and-present path. */
+/** Owns LavaFlow's Minecraft-independent Vulkan 1.0+ clear-and-present path. */
 public final class LavaFlowRenderer implements AutoCloseable {
     private static final int MAX_FRAMES_IN_FLIGHT = 2;
     private static final long FENCE_TIMEOUT_NS = 1_000_000_000L;
@@ -154,7 +153,7 @@ public final class LavaFlowRenderer implements AutoCloseable {
                     .applicationVersion(VK_MAKE_VERSION(0, 1, 0))
                     .pEngineName(stack.UTF8("LavaFlow"))
                     .engineVersion(VK_MAKE_VERSION(0, 1, 0))
-                    .apiVersion(VK_API_VERSION_1_1);
+                    .apiVersion(VK_API_VERSION_1_0);
             VkInstanceCreateInfo createInfo = VkInstanceCreateInfo.calloc(stack)
                     .sType$Default()
                     .pApplicationInfo(applicationInfo)
@@ -285,8 +284,7 @@ public final class LavaFlowRenderer implements AutoCloseable {
                 VkPhysicalDeviceProperties properties = VkPhysicalDeviceProperties.calloc(stack);
                 vkGetPhysicalDeviceProperties(candidate, properties);
                 int apiVersion = properties.apiVersion();
-                if (VK_VERSION_MAJOR(apiVersion) < 1
-                        || (VK_VERSION_MAJOR(apiVersion) == 1 && VK_VERSION_MINOR(apiVersion) < 1)) {
+                if (VK_VERSION_MAJOR(apiVersion) < 1) {
                     continue;
                 }
                 int score = properties.deviceType() == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 1000 : 0;
@@ -300,7 +298,7 @@ public final class LavaFlowRenderer implements AutoCloseable {
             }
         }
         if (physicalDevice == null) {
-            throw new IllegalStateException("No Vulkan 1.1 device with presentation and VK_KHR_swapchain support found");
+            throw new IllegalStateException("No Vulkan 1.0+ device with presentation and VK_KHR_swapchain support found");
         }
     }
 

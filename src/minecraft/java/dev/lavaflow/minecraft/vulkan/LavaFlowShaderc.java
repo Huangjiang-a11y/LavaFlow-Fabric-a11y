@@ -15,6 +15,16 @@ public final class LavaFlowShaderc {
     }
 
     static ByteBuffer compile(String source, int kind, String name) {
+        return compile(source, kind, name, Integer.MAX_VALUE);
+    }
+
+    /**
+     * Compiles GLSL targeting the device's Vulkan/SPIR-V level. A Vulkan 1.0 device accepts only
+     * SPIR-V 1.0, so that path targets vulkan_1_0/spirv_1_0; everything else keeps the previous
+     * vulkan_1_1/spirv_1_3 target.
+     */
+    static ByteBuffer compile(String source, int kind, String name, int maxSpirvVersion) {
+        boolean vulkan10 = maxSpirvVersion < 0x00010300;
         long compiler = shaderc_compiler_initialize();
         long options = shaderc_compile_options_initialize();
         if (compiler == 0 || options == 0) {
@@ -27,8 +37,9 @@ public final class LavaFlowShaderc {
         try {
             shaderc_compile_options_set_source_language(options, shaderc_source_language_glsl);
             shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan,
-                    shaderc_env_version_vulkan_1_1);
-            shaderc_compile_options_set_target_spirv(options, shaderc_spirv_version_1_3);
+                    vulkan10 ? shaderc_env_version_vulkan_1_0 : shaderc_env_version_vulkan_1_1);
+            shaderc_compile_options_set_target_spirv(options,
+                    vulkan10 ? shaderc_spirv_version_1_0 : shaderc_spirv_version_1_3);
             shaderc_compile_options_set_auto_bind_uniforms(options, true);
             shaderc_compile_options_set_auto_map_locations(options, true);
             shaderc_compile_options_set_generate_debug_info(options);

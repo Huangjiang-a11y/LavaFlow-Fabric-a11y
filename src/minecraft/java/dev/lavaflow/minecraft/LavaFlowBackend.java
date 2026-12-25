@@ -22,7 +22,7 @@ public final class LavaFlowBackend implements GpuBackend {
 
     @Override
     public String getName() {
-        return "LavaFlow Vulkan 1.1";
+        return "LavaFlow Vulkan";
     }
 
     @Override
@@ -50,13 +50,13 @@ public final class LavaFlowBackend implements GpuBackend {
         dev.lavaflow.minecraft.vulkan.LavaFlowLog.info("config",
                 "build " + LavaFlowVersion.version() + " (" + LavaFlowVersion.commit() + ")");
         dev.lavaflow.minecraft.vulkan.LavaFlowLog.info("config",
-                "Creating LavaFlow-owned Vulkan 1.1 graphics device");
+                "Creating LavaFlow-owned Vulkan graphics device");
         try {
             dev.lavaflow.minecraft.vulkan.LavaFlowLog.info("config",
                     "Using LavaFlow shaderc at " + LavaFlowShaderc.load());
             LavaFlowDevice device = new LavaFlowDevice(window, shaderSource);
             dev.lavaflow.minecraft.vulkan.LavaFlowLog.info("config",
-                    "Using LavaFlow Vulkan 1.1 backend on " + device.getDeviceInfo().name());
+                    "Using LavaFlow Vulkan backend on " + device.getDeviceInfo().name());
             return new GpuDevice(device, onDeviceLost);
         } catch (RuntimeException failure) {
             throw new BackendCreationException(

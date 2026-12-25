@@ -29,10 +29,8 @@ import static org.lwjgl.vulkan.KHRDepthStencilResolve.VK_KHR_DEPTH_STENCIL_RESOL
 import static org.lwjgl.vulkan.KHRCreateRenderpass2.VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME;
 import static org.lwjgl.vulkan.EXTVertexAttributeDivisor.VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME;
 import static org.lwjgl.vulkan.VK10.*;
-import static org.lwjgl.vulkan.VK11.VK_API_VERSION_1_1;
-import static org.lwjgl.vulkan.VK11.vkGetPhysicalDeviceProperties2;
 
-/** LavaFlow-owned Vulkan 1.1 instance, device, queues, and allocation policy. */
+/** LavaFlow-owned Vulkan 1.0/1.1+ instance, device, queues, and allocation policy. */
 public final class LavaFlowVulkanContext implements AutoCloseable {
     /**
      * The Khronos validation layer's name. The bindings export no constant for it: the layer is not
@@ -79,17 +77,17 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     /** 一次 vkCmdDrawIndexedIndirect 能带的批数上限；打包时按它夹取。 */
     private int maxDrawIndirectCount = 1;
     /** 实例实际声明的 API 版本；设备可用的版本级取它与设备 apiVersion 的较小者。 */
-    /** 仍然保留的强制开关：-Dlavaflow.dynamicRendering=true 在探测为否时也尝试启用。与 26.4 同源。 */
-    private static final boolean DYNAMIC_RENDERING_OPT_IN =
-            Boolean.getBoolean("lavaflow.dynamicRendering");
-
-    private int instanceApiVersion = VK_API_VERSION_1_1;
+    private int instanceApiVersion = VK_API_VERSION_1_0;
     private int probedApiVersion;
     private int featureLevel;
-    /** 版本级下限 1.1、上限 1.4。 */
+    /** 版本级下限 1.0、上限 1.4。 */
+    private static final int API_1_0 = (1 << 22);
     private static final int API_1_1 = (1 << 22) | (1 << 12);
+    private static final int API_1_2 = (1 << 22) | (2 << 12);
     private static final int API_1_3 = (1 << 22) | (3 << 12);
     private static final int API_1_4 = (1 << 22) | (4 << 12);
+    /** 1.0 实例上是否启用了 VK_KHR_get_physical_device_properties2。 */
+    private boolean khrPhysicalDeviceProperties2;
     /** synchronization2 可用（26.2 只有扩展路径）。 */
     private boolean synchronization2;
     private boolean synchronization2Core;
@@ -112,6 +110,12 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
 
     /** LWJGL 没有导出这个常量，只能写字面量。 */
     private static final String SYNC2_EXTENSION = "VK_KHR_synchronization2";
+    private static final String DYNAMIC_RENDERING_EXTENSION = "VK_KHR_dynamic_rendering";
+    private static final String DEPTH_STENCIL_RESOLVE_EXTENSION = "VK_KHR_depth_stencil_resolve";
+    private static final String CREATE_RENDERPASS2_EXTENSION = "VK_KHR_create_renderpass2";
+    private static final String MULTIVIEW_EXTENSION = "VK_KHR_multiview";
+    private static final String MAINTENANCE2_EXTENSION = "VK_KHR_maintenance2";
+    private static final String MAINTENANCE3_EXTENSION = "VK_KHR_maintenance3";
 
     private record DeviceCapabilities(int apiVersion, int featureLevel,
                                       boolean swapchain, boolean pushDescriptors, boolean dynamicRendering,
@@ -224,6 +228,19 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
         if (!GLFWVulkan.glfwVulkanSupported()) throw new IllegalStateException("Vulkan is unavailable");
         PointerBuffer extensions = GLFWVulkan.glfwGetRequiredInstanceExtensions();
         if (extensions == null) throw new IllegalStateException("GLFW supplied no Vulkan surface extensions");
+        instanceApiVersion = probeInstanceApiVersion();
+        khrPhysicalDeviceProperties2 = instanceApiVersion < API_1_1
+                && instanceExtensionAvailable(
+                        KHRGetPhysicalDeviceProperties2.VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+        if (khrPhysicalDeviceProperties2) {
+            LOGGER.log(System.Logger.Level.INFO,
+                    "Vulkan 1.0 instance enables {0}",
+                    KHRGetPhysicalDeviceProperties2.VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+        } else if (instanceApiVersion < API_1_1) {
+            LOGGER.log(System.Logger.Level.INFO,
+                    "Vulkan 1.0 instance without {0}; only core VkPhysicalDeviceFeatures are queried",
+                    KHRGetPhysicalDeviceProperties2.VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+        }
         try (MemoryStack stack = stackPush()) {
             boolean requested = Boolean.getBoolean("lavaflow.validation");
             boolean validation = requested && instanceLayerAvailable(VK_LAYER_KHRONOS_VALIDATION);
@@ -241,18 +258,26 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                         "{0} is unavailable, so validation messages have no way of reaching the log",
                         EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             }
+            int extraExtensionCount = (debugUtils ? 1 : 0) + (khrPhysicalDeviceProperties2 ? 1 : 0);
             PointerBuffer enabledExtensions = extensions;
-            if (debugUtils) {
-                enabledExtensions = stack.mallocPointer(extensions.remaining() + 1);
+            if (extraExtensionCount > 0) {
+                enabledExtensions = stack.mallocPointer(extensions.remaining() + extraExtensionCount);
                 for (int i = extensions.position(); i < extensions.limit(); i++) {
                     enabledExtensions.put(extensions.get(i));
                 }
-                enabledExtensions.put(stack.UTF8(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME)).flip();
+                if (khrPhysicalDeviceProperties2) {
+                    enabledExtensions.put(stack.UTF8(
+                            KHRGetPhysicalDeviceProperties2.VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME));
+                }
+                if (debugUtils) {
+                    enabledExtensions.put(stack.UTF8(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME));
+                }
+                enabledExtensions.flip();
             }
             VkApplicationInfo app = VkApplicationInfo.calloc(stack).sType$Default()
                     .pApplicationName(stack.UTF8("LavaFlow")).applicationVersion(VK_MAKE_VERSION(0, 1, 0))
                     .pEngineName(stack.UTF8("LavaFlow")).engineVersion(VK_MAKE_VERSION(0, 1, 0))
-                    .apiVersion(instanceApiVersion = probeInstanceApiVersion());
+                    .apiVersion(instanceApiVersion);
             VkInstanceCreateInfo info = VkInstanceCreateInfo.calloc(stack).sType$Default()
                     .pApplicationInfo(app).ppEnabledExtensionNames(enabledExtensions);
             if (validation) {
@@ -363,7 +388,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 VkPhysicalDeviceProperties candidateProperties = VkPhysicalDeviceProperties.calloc();
                 vkGetPhysicalDeviceProperties(candidate, candidateProperties);
                 int api = candidateProperties.apiVersion();
-                if (VK_VERSION_MAJOR(api) < 1 || (VK_VERSION_MAJOR(api) == 1 && VK_VERSION_MINOR(api) < 1)) {
+                if (VK_VERSION_MAJOR(api) < 1) {
                     candidateProperties.free();
                     continue;
                 }
@@ -394,7 +419,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 enabledExtensions = selectedCapabilities.extensions();
             }
         }
-        if (physicalDevice == null) throw new IllegalStateException("No Vulkan 1.1 presentation device found");
+        if (physicalDevice == null) throw new IllegalStateException("No Vulkan 1.0+ presentation device found");
         // lavaflow.baselineDevice emulates a device that exposes nothing beyond VK_KHR_swapchain, which is
         // what the ARM64 Android targets report. It exists so the fallback paths can be exercised and
         // profiled on a desktop GPU that would otherwise take every extension path.
@@ -458,9 +483,12 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     }
 
     /**
-     * Reads the driver's cap on a single allocation, which is a Vulkan 1.1 core value: it comes from
-     * {@code VK_KHR_maintenance3}, promoted to core in 1.1, and lives in
-     * {@link VkPhysicalDeviceMaintenance3Properties}.
+     * Reads the driver's cap on a single allocation when the instance/device can legally ask for it.
+     *
+     * <p>On Vulkan 1.1+ this comes from {@code VK_KHR_maintenance3}, promoted to core in 1.1, and lives in
+     * {@link VkPhysicalDeviceMaintenance3Properties}. A Vulkan 1.0 instance can only query it through
+     * {@code VK_KHR_get_physical_device_properties2} (and only when the device lists maintenance3); a 1.0
+     * instance without properties2 has no way to ask at all and falls back to the largest device-local heap.
      *
      * <p>Not {@code VkPhysicalDeviceVulkan11Properties}. That structure is named for 1.1 but was
      * introduced in Vulkan 1.2 as a bundle of everything 1.1 promoted, and putting it in this chain
@@ -469,25 +497,72 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
      * the same either way; only the structure carrying it is version-legal here.
      */
     private void queryMaxMemoryAllocationSize() {
-        try (MemoryStack stack = stackPush()) {
-            VkPhysicalDeviceMaintenance3Properties maintenance3 = VkPhysicalDeviceMaintenance3Properties
-                    .calloc(stack).sType$Default();
-            VkPhysicalDeviceProperties2 properties2 = VkPhysicalDeviceProperties2.calloc(stack)
-                    .sType$Default().pNext(maintenance3.address());
-            vkGetPhysicalDeviceProperties2(physicalDevice, properties2);
-            long reported = maintenance3.maxMemoryAllocationSize();
-            // Some drivers (e.g. Mali) report 0 here, which per the Vulkan spec means the limit is
-            // bounded by the heap rather than a fixed value. Fall back to the largest device-local
-            // heap size instead of a fabricated huge ceiling, so allocation sizing stays within what
-            // the device can actually satisfy. A 256 GiB ceiling made texture/staging memory land in
-            // regions the driver could not honor, causing intermittent texture corruption.
-            if (reported <= 0 || reported > (1L << 40)) {
-                long heap = largestDeviceLocalHeapSize();
-                reported = heap > 0 ? heap : (4L << 30);
+        long reported = 0;
+        if (maintenance3QueryAvailable(instanceApiVersion, khrPhysicalDeviceProperties2,
+                featureLevel, enabledExtensions)) {
+            try (MemoryStack stack = stackPush()) {
+                VkPhysicalDeviceMaintenance3Properties maintenance3 = VkPhysicalDeviceMaintenance3Properties
+                        .calloc(stack).sType$Default();
+                VkPhysicalDeviceProperties2 properties2 = VkPhysicalDeviceProperties2.calloc(stack)
+                        .sType$Default().pNext(maintenance3.address());
+                if (instanceApiVersion >= API_1_1) {
+                    org.lwjgl.vulkan.VK11.vkGetPhysicalDeviceProperties2(physicalDevice, properties2);
+                } else {
+                    org.lwjgl.vulkan.KHRGetPhysicalDeviceProperties2.vkGetPhysicalDeviceProperties2KHR(
+                            physicalDevice, properties2);
+                }
+                reported = maintenance3.maxMemoryAllocationSize();
             }
-            maxMemoryAllocationSize = reported;
+        }
+        // Some drivers (e.g. Mali) report 0 here, which per the Vulkan spec means the limit is
+        // bounded by the heap rather than a fixed value. Fall back to the largest device-local
+        // heap size instead of a fabricated huge ceiling, so allocation sizing stays within what
+        // the device can actually satisfy. A 256 GiB ceiling made texture/staging memory land in
+        // regions the driver could not honor, causing intermittent texture corruption.
+        if (reported <= 0 || reported > (1L << 40)) {
+            long heap = largestDeviceLocalHeapSize();
+            reported = heap > 0 ? heap : (4L << 30);
+        }
+        maxMemoryAllocationSize = reported;
+    }
+
+    /** Whether a vulkan 1.1-style features2/properties2 query is available for this instance. */
+    static boolean properties2QueryAvailable(int instanceApiVersion, boolean khrProperties2Enabled) {
+        return instanceApiVersion >= API_1_1 || khrProperties2Enabled;
+    }
+
+    /**
+     * Whether the extension dependency chain for {@code VK_KHR_dynamic_rendering} is complete at
+     * {@code effectiveApiVersion}. Above 1.2 its former dependencies are core; at 1.1 it still needs
+     * create_renderpass2 and depth_stencil_resolve; at 1.0 create_renderpass2 in turn needs multiview and
+     * maintenance2.
+     */
+    static boolean dynamicRenderingDependenciesMet(int effectiveApiVersion, Set<String> extensions) {
+        if (effectiveApiVersion >= API_1_2) return true;
+        if (!extensions.contains(DEPTH_STENCIL_RESOLVE_EXTENSION)
+                || !extensions.contains(CREATE_RENDERPASS2_EXTENSION)) {
+            return false;
+        }
+        if (effectiveApiVersion >= API_1_1) return true;
+        return extensions.contains(MULTIVIEW_EXTENSION) && extensions.contains(MAINTENANCE2_EXTENSION);
+    }
+
+    /** Whether {@code VK_KHR_maintenance3} properties can be queried through properties2. */
+    static boolean maintenance3QueryAvailable(int instanceApiVersion, boolean khrProperties2Enabled,
+                                              int featureLevel, Set<String> extensions) {
+        return properties2QueryAvailable(instanceApiVersion, khrProperties2Enabled)
+                && (featureLevel >= API_1_1 || extensions.contains(MAINTENANCE3_EXTENSION));
+    }
+
+    /** Gets the features2 result through the entry point the instance version actually exported. */
+    private void queryFeatures2(VkPhysicalDevice candidate, VkPhysicalDeviceFeatures2 features2) {
+        if (instanceApiVersion >= API_1_1) {
+            org.lwjgl.vulkan.VK11.vkGetPhysicalDeviceFeatures2(candidate, features2);
+        } else {
+            org.lwjgl.vulkan.KHRGetPhysicalDeviceProperties2.vkGetPhysicalDeviceFeatures2KHR(candidate, features2);
         }
     }
+
 
 
     private int[] findFamilies(VkPhysicalDevice candidate) {
@@ -532,28 +607,46 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             VkPhysicalDeviceProperties deviceProperties = VkPhysicalDeviceProperties.calloc(stack);
             vkGetPhysicalDeviceProperties(candidate, deviceProperties);
             int apiVersion = deviceProperties.apiVersion();
-            int effectiveApiVersion = Math.max(API_1_1,
+            int effectiveApiVersion = Math.max(API_1_0,
                     Math.min(Math.min(instanceApiVersion, apiVersion), API_1_4));
             boolean core13 = effectiveApiVersion >= API_1_3;
+            boolean properties2 = properties2QueryAvailable(instanceApiVersion, khrPhysicalDeviceProperties2);
+            boolean dynamicExt = extensions.contains(DYNAMIC_RENDERING_EXTENSION);
+            boolean sync2Ext = extensions.contains(SYNC2_EXTENSION);
+            boolean divisorExt = extensions.contains(VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
             LOGGER.log(System.Logger.Level.INFO,
-                    "LavaFlow capability probe: apiVersion={0}.{1}.{2} featureLevel={3}.{4} core1.3={5}",
+                    "LavaFlow capability probe: apiVersion={0}.{1}.{2} featureLevel={3}.{4} "
+                            + "properties2={5} (khr={6}) core1.3={7}",
                     apiVersion >>> 22, (apiVersion >>> 12) & 0x3FF, apiVersion & 0xFFF,
-                    effectiveApiVersion >>> 22, (effectiveApiVersion >>> 12) & 0x3FF, core13);
-            boolean dynamicExtension = core13 || DYNAMIC_RENDERING_OPT_IN
-                    || extensions.contains(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
-            boolean divisorExtension = extensions.contains(VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
+                    effectiveApiVersion >>> 22, (effectiveApiVersion >>> 12) & 0x3FF,
+                    properties2, khrPhysicalDeviceProperties2, core13);
+
+            // 1.3 设备只填核心 VkPhysicalDeviceVulkan13Features；1.0~1.2 设备上的
+            // dynamic rendering / synchronization2 必须扩展开启，而且特性位只能通过 features2 查询。
+            // 1.0 实例没有 features2 时不能凭扩展名或 opt-in 猜，直接关闭。
+            boolean canQueryDynamic = !core13 && properties2 && dynamicExt
+                    && dynamicRenderingDependenciesMet(effectiveApiVersion, extensions);
+            boolean canQuerySync2 = !core13 && properties2 && sync2Ext;
+            boolean canQueryDivisor = properties2 && divisorExt;
             VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicFeatures =
-                    dynamicExtension && !core13
+                    canQueryDynamic
                             ? VkPhysicalDeviceDynamicRenderingFeaturesKHR.calloc(stack).sType$Default() : null;
-            VkPhysicalDeviceVulkan13Features vulkan13 = core13
+            VkPhysicalDeviceVulkan13Features vulkan13 = core13 && properties2
                     ? VkPhysicalDeviceVulkan13Features.calloc(stack).sType$Default() : null;
-            VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT divisorFeatures = divisorExtension
+            VkPhysicalDeviceSynchronization2FeaturesKHR sync2Features =
+                    canQuerySync2
+                            ? VkPhysicalDeviceSynchronization2FeaturesKHR.calloc(stack).sType$Default() : null;
+            VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT divisorFeatures = canQueryDivisor
                     ? VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT.calloc(stack).sType$Default() : null;
-            // Vulkan 1.1 的特性位（shaderDrawParameters 等）不在 core VkPhysicalDeviceFeatures 里，
-            // 只能从 VkPhysicalDeviceVulkan11Features 读。挂在链头，下面那次查询就顺带问出来了。
-            VkPhysicalDeviceVulkan11Features vulkan11 = VkPhysicalDeviceVulkan11Features.calloc(stack)
-                    .sType$Default();
-            long featureChain = vulkan11.address();
+            // Vulkan 1.1 的特性位（shaderDrawParameters 等）只有 1.2 引入的 VkPhysicalDeviceVulkan11Features
+            // 能读，挂在 1.0/1.1 实例的链上不是合法结构；这些字段只用于诊断日志，低版本直接不求。
+            VkPhysicalDeviceVulkan11Features vulkan11 = properties2 && effectiveApiVersion >= API_1_2
+                    ? VkPhysicalDeviceVulkan11Features.calloc(stack).sType$Default() : null;
+            long featureChain = NULL;
+            if (vulkan11 != null) {
+                vulkan11.pNext(featureChain);
+                featureChain = vulkan11.address();
+            }
             if (vulkan13 != null) {
                 vulkan13.pNext(featureChain);
                 featureChain = vulkan13.address();
@@ -562,14 +655,18 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 dynamicFeatures.pNext(featureChain);
                 featureChain = dynamicFeatures.address();
             }
+            if (sync2Features != null) {
+                sync2Features.pNext(featureChain);
+                featureChain = sync2Features.address();
+            }
             if (divisorFeatures != null) {
                 divisorFeatures.pNext(featureChain);
                 featureChain = divisorFeatures.address();
             }
-            { // featureChain 现在总是非空（链头挂了 VkPhysicalDeviceVulkan11Features），无条件查询
+            if (properties2 && featureChain != NULL) {
                 VkPhysicalDeviceFeatures2 features2 = VkPhysicalDeviceFeatures2.calloc(stack)
                         .sType$Default().pNext(featureChain);
-                org.lwjgl.vulkan.VK11.vkGetPhysicalDeviceFeatures2(candidate, features2);
+                queryFeatures2(candidate, features2);
             }
             VkPhysicalDeviceFeatures core = VkPhysicalDeviceFeatures.calloc(stack);
             vkGetPhysicalDeviceFeatures(candidate, core);
@@ -582,31 +679,45 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                             + "fillModeNonSolid={2}, wideLines={3}, depthClamp={4}",
                     core.multiDrawIndirect(), core.drawIndirectFirstInstance(), core.fillModeNonSolid(),
                     core.wideLines(), core.depthClamp());
-            LOGGER.log(System.Logger.Level.INFO,
-                    "LavaFlow device Vulkan 1.1 features: shaderDrawParameters={0}, multiview={1}, "
-                            + "variablePointers={2}, storageBuffer16BitAccess={3}",
-                    vulkan11.shaderDrawParameters(), vulkan11.multiview(), vulkan11.variablePointers(),
-                    vulkan11.storageBuffer16BitAccess());
-            boolean coreDynamicFeature = core13 && vulkan13.dynamicRendering();
+            if (vulkan11 != null) {
+                LOGGER.log(System.Logger.Level.INFO,
+                        "LavaFlow device Vulkan 1.1 features: shaderDrawParameters={0}, multiview={1}, "
+                                + "variablePointers={2}, storageBuffer16BitAccess={3}",
+                        vulkan11.shaderDrawParameters(), vulkan11.multiview(), vulkan11.variablePointers(),
+                        vulkan11.storageBuffer16BitAccess());
+            } else {
+                LOGGER.log(System.Logger.Level.INFO,
+                        "LavaFlow device Vulkan 1.1 features: not queried (instance {0}, features2 unavailable or API below 1.2)",
+                        instanceApiVersion);
+            }
+            boolean coreDynamicFeature = vulkan13 != null && vulkan13.dynamicRendering();
             boolean khrDynamicFeature = dynamicFeatures != null && dynamicFeatures.dynamicRendering();
-            boolean coreSync2Feature = core13 && vulkan13.synchronization2();
+            boolean coreSync2Feature = vulkan13 != null && vulkan13.synchronization2();
+            boolean khrSync2Feature = sync2Features != null && sync2Features.synchronization2();
             LOGGER.log(System.Logger.Level.INFO,
-                    "LavaFlow dynamic rendering probe: core13Features={0}, khrFeatures={1}, coreSync2={2}",
-                    coreDynamicFeature, khrDynamicFeature, coreSync2Feature);
+                    "LavaFlow dynamic rendering probe: core13Features={0}, khrFeatures={1}, "
+                            + "coreSync2={2}, khrSync2={3}",
+                    coreDynamicFeature, khrDynamicFeature, coreSync2Feature, khrSync2Feature);
+            boolean dynamicRendering = coreDynamicFeature || khrDynamicFeature;
+            boolean synchronization2 = coreSync2Feature || khrSync2Feature;
+            boolean pushDescriptors = properties2
+                    && extensions.contains(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+            boolean vertexAttributeDivisor = divisorFeatures != null
+                    && divisorFeatures.vertexAttributeInstanceRateDivisor();
             return new DeviceCapabilities(apiVersion, effectiveApiVersion,
                     extensions.contains(VK_KHR_SWAPCHAIN_EXTENSION_NAME),
-                    extensions.contains(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME),
-                    coreDynamicFeature || khrDynamicFeature,
+                    pushDescriptors,
+                    dynamicRendering,
                     core13,
-                    coreSync2Feature || extensions.contains(SYNC2_EXTENSION),
+                    synchronization2,
                     core13,
                     core.fillModeNonSolid(), core.multiDrawIndirect(), core.drawIndirectFirstInstance(),
-                    divisorFeatures != null && divisorFeatures.vertexAttributeInstanceRateDivisor(),
+                    vertexAttributeDivisor,
                     Set.copyOf(extensions));
         }
     }
 
-    /** 问 loader 支持的最高实例版本，夹在 1.1~1.4；决定驱动填哪一档特性结构体。 */
+    /** 问 loader 支持的最高实例版本，夹在 1.0~1.4；决定驱动填哪一档特性结构体。 */
     private static int forcedInstanceApiVersion() {
         String raw = System.getProperty("lavaflow.forceVulkanVersion", "").trim();
         if (raw.isEmpty()) return 0;
@@ -621,7 +732,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                 return 0;
             }
             int version = (1 << 22) | (minor << 12);
-            return Math.max(API_1_1, Math.min(version, API_1_4));
+            return Math.max(API_1_0, Math.min(version, API_1_4));
         } catch (RuntimeException ignored) {
             System.getLogger("LavaFlow").log(System.Logger.Level.WARNING,
                     "lavaflow.forceVulkanVersion=" + raw
@@ -630,7 +741,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
         }
     }
 
-    /** -Dlavaflow.forceVulkanVersion=1.2 强制实例声明的 API 版本（1.1～1.4）。 */
+    /** -Dlavaflow.forceVulkanVersion=1.2 强制实例声明的 API 版本（1.0～1.4）。 */
     private static int probeInstanceApiVersion() {
         int forced = forcedInstanceApiVersion();
         if (forced != 0) {
@@ -640,17 +751,24 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                     forced >>> 22, (forced >>> 12) & 0x3FF);
             return forced;
         }
-        int loader = VK_API_VERSION_1_1;
-        try (MemoryStack stack = stackPush()) {
-            IntBuffer version = stack.mallocInt(1);
-            if (org.lwjgl.vulkan.VK11.vkEnumerateInstanceVersion(version) == VK_SUCCESS) {
-                int reported = version.get(0);
-                if (reported > 0) loader = reported;
+        int loader = API_1_0;
+        try {
+            // vkEnumerateInstanceVersion 是 1.1 才有的入口；1.0 loader 不导出这个符号，
+            // 直接调 LWJGL 的包装会解引用空函数地址，所以先向 loader 问函数地址再决定。
+            if (org.lwjgl.vulkan.VK.getFunctionProvider()
+                    .getFunctionAddress("vkEnumerateInstanceVersion") != 0L) {
+                try (MemoryStack stack = stackPush()) {
+                    IntBuffer version = stack.mallocInt(1);
+                    if (org.lwjgl.vulkan.VK11.vkEnumerateInstanceVersion(version) == VK_SUCCESS) {
+                        int reported = version.get(0);
+                        if (reported > 0) loader = reported;
+                    }
+                }
             }
         } catch (Throwable ignored) {
-            // 1.1 之前的 loader 没有这个入口；下限本来就是 1.1。
+            // 1.0 loader 没有这个入口；保持 1.0。
         }
-        int effective = Math.max(API_1_1, Math.min(loader, API_1_4));
+        int effective = Math.max(API_1_0, Math.min(loader, API_1_4));
         LOGGER.log(System.Logger.Level.INFO,
                 LavaFlowLog.t("[vulkan] 实例 API 版本：loader 报 {0}.{1}.{2}，实际使用 {3}.{4}",
                         "[vulkan] instance API version: loader reports {0}.{1}.{2}, using {3}.{4}"),
@@ -709,9 +827,12 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
                         .vertexAttributeInstanceRateDivisor(true).pNext(featureChain).address();
             }
             boolean dynamicExtPath = wantDynamic && !dynamicRenderingCore;
+            boolean legacyDynamicDeps = dynamicExtPath && featureLevel < API_1_1;
             int dynamicExtCount = dynamicExtPath
-                    ? 1 + (enabledExtensions.contains(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME) ? 1 : 0)
-                        + (enabledExtensions.contains(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME) ? 1 : 0)
+                    ? 1 + (enabledExtensions.contains(DEPTH_STENCIL_RESOLVE_EXTENSION) ? 1 : 0)
+                        + (enabledExtensions.contains(CREATE_RENDERPASS2_EXTENSION) ? 1 : 0)
+                        + (legacyDynamicDeps && enabledExtensions.contains(MULTIVIEW_EXTENSION) ? 1 : 0)
+                        + (legacyDynamicDeps && enabledExtensions.contains(MAINTENANCE2_EXTENSION) ? 1 : 0)
                     : 0;
             boolean sync2ExtPath = synchronization2 && !synchronization2Core && !forceLegacyRenderPass();
             int extensionCount = 1 + (pushDescriptors ? 1 : 0) + dynamicExtCount
@@ -721,12 +842,18 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             extensionNames.put(stack.UTF8(VK_KHR_SWAPCHAIN_EXTENSION_NAME));
             if (pushDescriptors) extensionNames.put(stack.UTF8(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME));
             if (dynamicExtPath) {
-                extensionNames.put(stack.UTF8(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME));
-                if (enabledExtensions.contains(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME)) {
-                    extensionNames.put(stack.UTF8(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME));
+                extensionNames.put(stack.UTF8(DYNAMIC_RENDERING_EXTENSION));
+                if (enabledExtensions.contains(DEPTH_STENCIL_RESOLVE_EXTENSION)) {
+                    extensionNames.put(stack.UTF8(DEPTH_STENCIL_RESOLVE_EXTENSION));
                 }
-                if (enabledExtensions.contains(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME)) {
-                    extensionNames.put(stack.UTF8(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME));
+                if (enabledExtensions.contains(CREATE_RENDERPASS2_EXTENSION)) {
+                    extensionNames.put(stack.UTF8(CREATE_RENDERPASS2_EXTENSION));
+                }
+                if (legacyDynamicDeps && enabledExtensions.contains(MULTIVIEW_EXTENSION)) {
+                    extensionNames.put(stack.UTF8(MULTIVIEW_EXTENSION));
+                }
+                if (legacyDynamicDeps && enabledExtensions.contains(MAINTENANCE2_EXTENSION)) {
+                    extensionNames.put(stack.UTF8(MAINTENANCE2_EXTENSION));
                 }
             }
             if (sync2ExtPath) extensionNames.put(stack.UTF8(SYNC2_EXTENSION));
@@ -841,8 +968,19 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
 
     boolean synchronization2Core() { return synchronization2Core; }
 
-    /** 版本级：设备报多少就用多少（下限 1.1、上限 1.4）。 */
+    /** 版本级：设备报多少就用多少（下限 1.0、上限 1.4）。 */
     boolean core13() { return featureLevel >= API_1_3; }
+
+    /** 实例实际声明的 API 版本（1.0 实例没有 features2 核心入口）。 */
+    int instanceApiVersion() { return instanceApiVersion; }
+
+    /**
+     * Highest SPIR-V version the selected device can consume. 1.0 accepts only SPIR-V 1.0; the
+     * shaderc path compiles down to vulkan_1_0/spirv_1_0 in that case and keeps 1.1/1.3 otherwise.
+     */
+    int maxSpirvVersion() {
+        return featureLevel < API_1_1 ? 0x00010000 : 0x00010300;
+    }
 
     int featureLevel() { return featureLevel; }
 

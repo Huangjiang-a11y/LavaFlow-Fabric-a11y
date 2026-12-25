@@ -24,7 +24,7 @@ public final class LavaFlowSmoke {
             glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
             glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
             glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-            window = glfwCreateWindow(960, 540, "LavaFlow Vulkan 1.1", NULL, NULL);
+            window = glfwCreateWindow(960, 540, "LavaFlow Vulkan", NULL, NULL);
             if (window == NULL) {
                 throw new IllegalStateException("Unable to create a Vulkan-capable GLFW window");
             }
@@ -53,7 +53,7 @@ public final class LavaFlowSmoke {
                 frames++;
                 if (time - lastTitleUpdate >= 1.0) {
                     glfwSetWindowTitle(window,
-                            "LavaFlow Vulkan 1.1 | " + renderer.deviceName() + " | frames " + frames);
+                            "LavaFlow Vulkan | " + renderer.deviceName() + " | frames " + frames);
                     lastTitleUpdate = time;
                 }
             }

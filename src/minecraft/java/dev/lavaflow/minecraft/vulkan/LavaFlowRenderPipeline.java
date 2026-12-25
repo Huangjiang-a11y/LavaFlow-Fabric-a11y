@@ -125,10 +125,12 @@ final class LavaFlowRenderPipeline implements CompiledRenderPipeline, AutoClosea
         try {
             String vertexText = shaderText(device, source, info, ShaderType.VERTEX);
             String fragmentText = shaderText(device, source, info, ShaderType.FRAGMENT);
+            int maxSpirvVersion = device.context().maxSpirvVersion();
             try (IntermediaryShaderModule vertex = compileIntermediary(
-                    info.getVertexShader().toDebugFileName(), vertexText, ShaderType.VERTEX);
+                    info.getVertexShader().toDebugFileName(), vertexText, ShaderType.VERTEX, maxSpirvVersion);
                  IntermediaryShaderModule fragment = compileIntermediary(
-                         info.getFragmentShader().toDebugFileName(), fragmentText, ShaderType.FRAGMENT)) {
+                         info.getFragmentShader().toDebugFileName(), fragmentText, ShaderType.FRAGMENT,
+                         maxSpirvVersion)) {
                 List<VulkanBindGroupLayout.Entry> rebindEntries = rebindEntries(entries);
                 vertex.rebind(vertexNames(info), rebindEntries);
                 fragment.rebind(recordNames(vertex.outputs()), rebindEntries);
@@ -151,7 +153,8 @@ final class LavaFlowRenderPipeline implements CompiledRenderPipeline, AutoClosea
         pipelineLayout = createdPipelineLayout;
     }
 
-    private static IntermediaryShaderModule compileIntermediary(String name, String source, ShaderType type)
+    private static IntermediaryShaderModule compileIntermediary(String name, String source, ShaderType type,
+                                                               int maxSpirvVersion)
             throws ShaderCompileException {
         ShaderDefines globals = ShaderDefines.builder()
                 .define("gl_VertexID", "gl_VertexIndex")
@@ -162,7 +165,7 @@ final class LavaFlowRenderPipeline implements CompiledRenderPipeline, AutoClosea
         try {
             copy = LavaFlowShaderc.compile(shaderSource,
                     type == ShaderType.FRAGMENT ? shaderc_fragment_shader : shaderc_vertex_shader,
-                    name);
+                    name, maxSpirvVersion);
         } catch (IllegalStateException failure) {
             throw new ShaderCompileException(failure.getMessage());
         }
