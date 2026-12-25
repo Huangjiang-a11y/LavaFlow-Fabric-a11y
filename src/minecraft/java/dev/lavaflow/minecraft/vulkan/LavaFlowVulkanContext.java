@@ -1132,6 +1132,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     }
 
     /** synchronization2 是核心能力还是扩展——决定调哪个入口。 */
+    boolean dynamicRenderingCore() { return dynamicRenderingCore; }
     boolean synchronization2Core() { return synchronization2Core; }
 
     /** 实际使用的 Vulkan 版本级别，夹在 1.0 ~ 1.4 之间。 */
