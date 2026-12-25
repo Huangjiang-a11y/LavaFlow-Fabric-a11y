@@ -14,6 +14,7 @@ import static dev.lavaflow.minecraft.vulkan.LavaFlowTestSupport.setSwitches;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.lwjgl.sdl.SDLInit.*;
@@ -65,6 +66,14 @@ class LavaFlowVulkanContextTest {
                 assertFalse(context.multiDrawIndirect(), "baselineDevice 应关闭 multi-draw indirect");
                 assertFalse(context.fillModeNonSolid(), "baselineDevice 应关闭非 solid 填充模式");
                 assertFalse(context.vertexAttributeDivisor(), "baselineDevice 应关闭顶点属性除数");
+                assertTrue(context.featureLevel() >= VK_MAKE_VERSION(1, 1, 0),
+                        "CI 的 loader/设备应至少支持 Vulkan 1.1；1.0 由 forceVulkanVersion=1.0 用例覆盖");
+                assertTrue(context.maxSpirvVersion() >= LavaFlowSpirv.VERSION_1_3,
+                        "Vulkan 1.1+ 设备至少接受 SPIR-V 1.3");
+                String info = LavaFlowDevice.driverInfo(context);
+                assertTrue(info.startsWith(VK_VERSION_MAJOR(context.instanceApiVersion()) + "."
+                        + VK_VERSION_MINOR(context.instanceApiVersion()) + " (device "),
+                        "driverInfo 应上报真实实例版本而不是写死 1.1：" + info);
 
                 // 内存堆与类型只读一次并缓存。缓存没填上时，堆大小会是 0、类型查找会抛——所以这两条
                 // 断言覆盖的是"表真的读到了"，而不只是"方法没崩"。
@@ -88,6 +97,40 @@ class LavaFlowVulkanContextTest {
             if (window != 0L) {
                 SDL_DestroyWindow(window);
             }
+            SDL_Quit();
+            restore(saved);
+        }
+    }
+
+    @Test
+    void startsOnAForcedVulkan10Instance() throws IOException {
+        assumeTrue(displayAvailable(), "需要显示服务器才能初始化 SDL 视频子系统（本地可用 xvfb-run）");
+
+        Map<String, String> saved = setSwitches(Map.of("lavaflow.forceVulkanVersion", "1.0"));
+        try {
+            assumeTrue(SDL_Init(SDL_INIT_VIDEO), "SDL 视频子系统初始化失败");
+            exposeVulkanLoaderToLwjgl();
+
+            try (LavaFlowVulkanContext context = new LavaFlowVulkanContext()) {
+                assertEquals(VK_MAKE_VERSION(1, 0, 0), context.instanceApiVersion(),
+                        "forceVulkanVersion=1.0 应把实例钉在 1.0");
+                assertEquals(VK_MAKE_VERSION(1, 0, 0), context.featureLevel(),
+                        "1.0 实例的有效版本级也必须是 1.0");
+                assertFalse(context.core13(), "1.0 实例不能调用核心 1.3 入口");
+                assertFalse(context.synchronization2Core(), "1.0 实例不能启用核心 synchronization2");
+                assertFalse(context.dynamicRenderingCore(), "1.0 实例上的动态渲染只能走扩展路径");
+                assertEquals(LavaFlowSpirv.VERSION_1_0, context.maxSpirvVersion(),
+                        "Vulkan 1.0 设备只接受 SPIR-V 1.0 模块");
+                assertTrue(LavaFlowDevice.driverInfo(context).startsWith("1.0 (device "),
+                        "driverInfo 必须按实际实例版本上报 1.0：" + LavaFlowDevice.driverInfo(context));
+                assertTrue(context.maxMemoryAllocationSize() > 0,
+                        "没有 maintenance3 查询路径时也必须回退到堆大小而不是 0");
+                if (context.dynamicRendering()) {
+                    assertTrue(context.enabledExtensions().contains("VK_KHR_dynamic_rendering"),
+                            "1.0 上启用动态渲染必须真的存在该扩展");
+                }
+            }
+        } finally {
             SDL_Quit();
             restore(saved);
         }
