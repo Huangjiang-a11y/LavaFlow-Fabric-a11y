@@ -966,6 +966,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
 
     int maxDrawIndirectCount() { return maxDrawIndirectCount; }
 
+    boolean dynamicRenderingCore() { return dynamicRenderingCore; }
     boolean synchronization2Core() { return synchronization2Core; }
 
     /** 版本级：设备报多少就用多少（下限 1.0、上限 1.4）。 */
