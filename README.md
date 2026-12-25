@@ -8,7 +8,7 @@
 > [!NOTE]
 > 本仓库是 LavaFlow 的 **a11y 分支**（fork 自 [EternityQwQ/LavaFlow-Fabric](https://github.com/EternityQwQ/LavaFlow-Fabric)，后者基于原始项目 [BZLZHH/LavaFlow](https://github.com/BZLZHH/LavaFlow)），聚焦**早期移动端 GPU 与第三方模组的兼容性修复**。同一仓库维护三条分支，共享同一份后端实现，差异主要是 Minecraft 版本适配与已回移的优化。
 
-LavaFlow 是 Minecraft Blaze3D API 的实验性 **Vulkan 1.1 图形后端**：用自有的 LWJGL Vulkan 实现替换 Blaze3D 实际渲染路径，从不调用 OpenGL；为缺少 dynamic rendering、synchronization2、push descriptors、multi-draw indirect、非 solid fill mode、顶点属性除数等能力的 Vulkan 1.1 设备提供兼容路径，并兼容 Sodium 0.9.4+ 的 Vulkan 地形路径。
+LavaFlow 是 Minecraft Blaze3D API 的实验性 **Vulkan 1.0+ 图形后端**：用自有的 LWJGL Vulkan 实现替换 Blaze3D 实际渲染路径，从不调用 OpenGL；为缺少 dynamic rendering、synchronization2、push descriptors、multi-draw indirect、非 solid fill mode、顶点属性除数等能力的 Vulkan 1.0 / 1.1+ 设备提供兼容路径，并兼容 Sodium 0.9.4+ 的 Vulkan 地形路径。
 
 | 分支 | Minecraft | 当前版本 | 定位 |
 | --- | --- | --- | --- |
@@ -32,7 +32,7 @@ LavaFlow 是 Minecraft Blaze3D API 的实验性 **Vulkan 1.1 图形后端**：�
 | Minecraft | 26.4.1 |
 | 模组加载器 | Fabric Loader 0.19.5 或更高 |
 | Minecraft 运行时 | Java 25 |
-| 图形 API | Vulkan 1.1 |
+| 图形 API | Vulkan 1.0+ |
 | Sodium（可选） | 0.9.4 及以上（只影响 Sodium 地形路径） |
 | Vitrail Shaders | 不兼容：`breaks` 声明，装了它加载器直接拒绝启动 |
 | Iris Shaders | 不兼容（1.12.4 起含 Vulkan 路径的版本同样如此）：`breaks` 声明 |

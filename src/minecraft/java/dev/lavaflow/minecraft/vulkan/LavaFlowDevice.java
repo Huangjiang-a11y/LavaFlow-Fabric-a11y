@@ -23,7 +23,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import static org.lwjgl.vulkan.VK10.*;
-import static org.lwjgl.vulkan.VK11.VK_API_VERSION_1_1;
 
 /** Minecraft-facing device backed only by LavaFlow-owned Vulkan objects. */
 public final class LavaFlowDevice implements GpuDeviceBackend {
@@ -242,7 +241,7 @@ public final class LavaFlowDevice implements GpuDeviceBackend {
      * version the physical device actually supports, the driver version, and LavaFlow's own identity,
      * e.g. "1.1 (device 1.4.341) driver 610.43.3 LavaFlow 0.1.0-alpha".
      */
-    private static String driverInfo(LavaFlowVulkanContext context) {
+    static String driverInfo(LavaFlowVulkanContext context) {
         int deviceApi = context.properties().apiVersion();
         int driver = context.properties().driverVersion();
         // NVIDIA packs its driver version 10.8.8.6 instead of Vulkan's standard 10.10.12 split.

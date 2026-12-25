@@ -33,7 +33,7 @@ public final class LavaFlowBackend implements GpuBackend {
 
     @Override
     public String getName() {
-        return "LavaFlow Vulkan 1.1";
+        return "LavaFlow Vulkan";
     }
 
     /**

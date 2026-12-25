@@ -170,9 +170,14 @@ jobs:
         run: |
           report=build/test-results/minecraftTest/TEST-dev.lavaflow.minecraft.vulkan.LavaFlowVulkanContextTest.xml
           test -f "$report" || { echo "::error::$report is missing"; exit 1; }
-          grep -q 'tests="1"' "$report"
-          grep -q 'skipped="0"' "$report"
-          grep -q 'failures="0"' "$report"
+          for method in startsOnADeviceWithNothingButSwapchain startsOnAForcedVulkan10Instance; do
+            grep -q "testcase name=\"$method\"" "$report" \
+              || { echo "::error::$method did not run"; exit 1; }
+          done
+          grep -q 'skipped="0"' "$report" \
+            || { echo "::error::the context test skipped something"; exit 1; }
+          grep -q 'failures="0"' "$report" \
+            || { echo "::error::the context test failed"; exit 1; }
           echo "context test ran: $(grep -oE 'tests="[0-9]+" skipped="[0-9]+" failures="[0-9]+" errors="[0-9]+"' "$report")"
 
       # And the same for the descriptor path. That class skips itself without a display, and its
