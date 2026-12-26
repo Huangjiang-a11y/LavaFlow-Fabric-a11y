@@ -1,7 +1,6 @@
 package dev.lavaflow.minecraft.vulkan;
 
-import org.lwjgl.system.MemoryStack;
-
+import java.lang.foreign.Arena;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.HashMap;
@@ -83,21 +82,57 @@ final class LavaFlowSpirv {
      * <p>Every other byte is copied through unchanged, so the instructions, debug info and decorations
      * the frontend generated — including the binding and location decorations the descriptor set layout
      * and pipeline state are built from — are preserved exactly. When a copy is needed it is allocated
-     * from {@code stack} and therefore only has to stay alive for the {@code vkCreateShaderModule} call.
+     * in its own confined {@link Arena} rather than from {@link org.lwjgl.system.MemoryStack}: the
+     * stack has a fixed 64 KiB default budget, and large modules (SGVulkanite's {@code lod_shade} was
+     * one) overflowed it with {@code OutOfMemoryError: Out of stack space}. The returned
+     * {@link Downleveled} owns that copy and releases it on {@link Downleveled#close()}, so it only has
+     * to stay alive for the {@code vkCreateShaderModule} call.
      */
-    static ByteBuffer downlevel(MemoryStack stack, ByteBuffer module, int maxVersion) {
+    static Downleveled downlevel(ByteBuffer module, int maxVersion) {
         int version = versionOf(module);
         if (version == 0 || version <= maxVersion || Boolean.getBoolean("lavaflow.noSpirvDowngrade")) {
-            return module;
+            return new Downleveled(module, null);
         }
         ByteBuffer source = module.duplicate();
         int length = source.remaining();
-        ByteBuffer copy = stack.malloc(length);
-        copy.put(source);
-        copy.flip();
-        copy.order(ByteOrder.LITTLE_ENDIAN).putInt(VERSION_OFFSET, maxVersion);
-        if (maxVersion < VERSION_1_4) stripNonInterfaceVariables(copy);
-        return copy;
+        Arena arena = Arena.ofConfined();
+        try {
+            ByteBuffer copy = arena.allocate(length).asByteBuffer().order(ByteOrder.LITTLE_ENDIAN);
+            copy.put(source);
+            copy.flip();
+            copy.putInt(VERSION_OFFSET, maxVersion);
+            if (maxVersion < VERSION_1_4) stripNonInterfaceVariables(copy);
+            return new Downleveled(copy, arena);
+        } catch (Throwable failure) {
+            arena.close();
+            throw failure;
+        }
+    }
+
+    /**
+     * Result of {@link #downlevel}: {@link #code()} is the module to hand to
+     * {@code vkCreateShaderModule}. Must be closed afterwards so a lowered module's copy is released;
+     * a module that was passed through unchanged is borrowed and closing does nothing to it.
+     */
+    static final class Downleveled implements AutoCloseable {
+        private ByteBuffer code;
+        private final Arena arena;
+
+        private Downleveled(ByteBuffer code, Arena arena) {
+            this.code = code;
+            this.arena = arena;
+        }
+
+        ByteBuffer code() {
+            if (code == null) throw new IllegalStateException("SPIR-V module was already released");
+            return code;
+        }
+
+        @Override public void close() {
+            if (code == null) return;
+            code = null;
+            if (arena != null) arena.close();
+        }
     }
 
     /**

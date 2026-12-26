@@ -2,7 +2,6 @@ package dev.lavaflow.minecraft.vulkan;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.lwjgl.system.MemoryStack;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -12,6 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests the SPIR-V version handling that lets older devices consume the SPIR-V 1.5 modules the 26.3/26.4
@@ -119,8 +120,9 @@ class LavaFlowSpirvTest {
 
     @Test void downlevel_lowersVersionAndPreservesEverythingElse() {
         ByteBuffer original = module(LavaFlowSpirv.VERSION_1_5);
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            ByteBuffer lowered = LavaFlowSpirv.downlevel(stack, original, LavaFlowSpirv.VERSION_1_3);
+        try (LavaFlowSpirv.Downleveled downleveled =
+                     LavaFlowSpirv.downlevel(original, LavaFlowSpirv.VERSION_1_3)) {
+            ByteBuffer lowered = downleveled.code();
             assertNotSame(original, lowered, "a downgraded module must be a copy, not the caller's buffer");
             assertEquals(LavaFlowSpirv.VERSION_1_3, LavaFlowSpirv.versionOf(lowered));
             assertEquals(WORDS * 4, lowered.remaining(), "the module must keep its length");
@@ -139,8 +141,8 @@ class LavaFlowSpirvTest {
                 LavaFlowSpirv.VERSION_1_2, LavaFlowSpirv.VERSION_1_3}) {
             ByteBuffer original = interfaceModule(LavaFlowSpirv.VERSION_1_5);
             int originalBytes = original.remaining();
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                ByteBuffer lowered = LavaFlowSpirv.downlevel(stack, original, target);
+            try (LavaFlowSpirv.Downleveled downleveled = LavaFlowSpirv.downlevel(original, target)) {
+                ByteBuffer lowered = downleveled.code();
                 assertEquals(target, LavaFlowSpirv.versionOf(lowered));
                 int[] entryPoint = entryPointWords(lowered);
                 assertNotNull(entryPoint, "entry point must survive");
@@ -170,8 +172,9 @@ class LavaFlowSpirvTest {
     @Test void downlevel_keepsInterfaceListAtSpirv14AndAbove() {
         ByteBuffer original = interfaceModule(LavaFlowSpirv.VERSION_1_6);
         int originalBytes = original.remaining();
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            ByteBuffer lowered = LavaFlowSpirv.downlevel(stack, original, LavaFlowSpirv.VERSION_1_5);
+        try (LavaFlowSpirv.Downleveled downleveled =
+                     LavaFlowSpirv.downlevel(original, LavaFlowSpirv.VERSION_1_5)) {
+            ByteBuffer lowered = downleveled.code();
             assertEquals(LavaFlowSpirv.VERSION_1_5, LavaFlowSpirv.versionOf(lowered));
             int[] entryPoint = entryPointWords(lowered);
             assertNotNull(entryPoint);
@@ -185,8 +188,9 @@ class LavaFlowSpirvTest {
     @Test void downlevel_toleratesMalformedInstructions() {
         // First instruction claims 2 words but only one is present.
         ByteBuffer malformed = rawModule(LavaFlowSpirv.VERSION_1_5, (2 << 16) | OP_ENTRY_POINT);
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            ByteBuffer lowered = LavaFlowSpirv.downlevel(stack, malformed, LavaFlowSpirv.VERSION_1_0);
+        try (LavaFlowSpirv.Downleveled downleveled =
+                     LavaFlowSpirv.downlevel(malformed, LavaFlowSpirv.VERSION_1_0)) {
+            ByteBuffer lowered = downleveled.code();
             assertNotSame(malformed, lowered);
             assertEquals(LavaFlowSpirv.VERSION_1_0, LavaFlowSpirv.versionOf(lowered));
             assertEquals(malformed.remaining(), lowered.remaining(), "malformed module is only header-lowered");
@@ -196,34 +200,83 @@ class LavaFlowSpirvTest {
     @Test void downlevel_passesThroughWhenAlreadySupported() {
         ByteBuffer supported = module(LavaFlowSpirv.VERSION_1_3);
         ByteBuffer newer = module(LavaFlowSpirv.VERSION_1_6);
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            assertSame(supported, LavaFlowSpirv.downlevel(stack, supported, LavaFlowSpirv.VERSION_1_3));
-            assertSame(newer, LavaFlowSpirv.downlevel(stack, newer, LavaFlowSpirv.VERSION_1_6));
+        try (LavaFlowSpirv.Downleveled downleveled =
+                     LavaFlowSpirv.downlevel(supported, LavaFlowSpirv.VERSION_1_3)) {
+            assertSame(supported, downleveled.code());
+        }
+        assertEquals(LavaFlowSpirv.VERSION_1_3, LavaFlowSpirv.versionOf(supported),
+                "closing a borrowed result must not touch the caller's buffer");
+        try (LavaFlowSpirv.Downleveled downleveled =
+                     LavaFlowSpirv.downlevel(newer, LavaFlowSpirv.VERSION_1_6)) {
+            assertSame(newer, downleveled.code());
+        }
 
-            // A device below the module's version still gets a lowered copy, so the boundary is inclusive
-            // on the supported side only.
-            ByteBuffer lowered = LavaFlowSpirv.downlevel(stack, newer, LavaFlowSpirv.VERSION_1_0);
+        // A device below the module's version still gets a lowered copy, so the boundary is inclusive
+        // on the supported side only.
+        try (LavaFlowSpirv.Downleveled downleveled =
+                     LavaFlowSpirv.downlevel(newer, LavaFlowSpirv.VERSION_1_0)) {
+            ByteBuffer lowered = downleveled.code();
             assertNotSame(newer, lowered);
             assertEquals(LavaFlowSpirv.VERSION_1_0, LavaFlowSpirv.versionOf(lowered));
         }
+        assertEquals(LavaFlowSpirv.VERSION_1_6, LavaFlowSpirv.versionOf(newer));
     }
 
     @Test void downlevel_ignoresUnrecognisedModules() {
         ByteBuffer foreign = ByteBuffer.allocateDirect(24).order(ByteOrder.LITTLE_ENDIAN);
         foreign.putInt(0xDEADBEEF).putInt(LavaFlowSpirv.VERSION_1_5).flip();
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            assertSame(foreign, LavaFlowSpirv.downlevel(stack, foreign, LavaFlowSpirv.VERSION_1_0));
+        try (LavaFlowSpirv.Downleveled downleveled =
+                     LavaFlowSpirv.downlevel(foreign, LavaFlowSpirv.VERSION_1_0)) {
+            assertSame(foreign, downleveled.code());
         }
     }
 
     @Test void downlevel_honoursEscapeHatch() {
         ByteBuffer module = module(LavaFlowSpirv.VERSION_1_5);
         System.setProperty("lavaflow.noSpirvDowngrade", "true");
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            assertSame(module, LavaFlowSpirv.downlevel(stack, module, LavaFlowSpirv.VERSION_1_3));
+        try (LavaFlowSpirv.Downleveled downleveled =
+                     LavaFlowSpirv.downlevel(module, LavaFlowSpirv.VERSION_1_3)) {
+            assertSame(module, downleveled.code());
         } finally {
             System.clearProperty("lavaflow.noSpirvDowngrade");
         }
+    }
+
+    @Test void downlevel_handlesModulesLargerThanMemoryStack() {
+        // 2 MiB module: a copy allocated from the default 64 KiB MemoryStack overflowed it with
+        // OutOfMemoryError: Out of stack space. Positive control: a lowered module is produced and intact.
+        int words = 512 * 1024;
+        ByteBuffer large = ByteBuffer.allocateDirect(words * 4).order(ByteOrder.LITTLE_ENDIAN);
+        large.putInt(MAGIC).putInt(LavaFlowSpirv.VERSION_1_5).putInt(GENERATOR).putInt(BOUND).putInt(SCHEMA);
+        while (large.position() < large.capacity()) large.putInt(0x00010000); // OpNop
+        large.flip();
+        try (LavaFlowSpirv.Downleveled downleveled =
+                     LavaFlowSpirv.downlevel(large, LavaFlowSpirv.VERSION_1_3)) {
+            ByteBuffer lowered = downleveled.code();
+            assertTrue(lowered.isDirect());
+            assertEquals(LavaFlowSpirv.VERSION_1_3, LavaFlowSpirv.versionOf(lowered));
+            assertEquals(words * 4, lowered.remaining());
+            ByteBuffer before = large.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+            ByteBuffer after = lowered.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+            assertEquals(before.getInt(words * 4 - 4), after.getInt(words * 4 - 4));
+            assertEquals(LavaFlowSpirv.VERSION_1_5, before.getInt(4));
+        }
+        // Negative control: an already-supported large module is passed through by reference.
+        ByteBuffer supported = large.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+        supported.putInt(4, LavaFlowSpirv.VERSION_1_3);
+        try (LavaFlowSpirv.Downleveled downleveled =
+                     LavaFlowSpirv.downlevel(supported, LavaFlowSpirv.VERSION_1_3)) {
+            assertSame(supported, downleveled.code());
+        }
+        assertEquals(LavaFlowSpirv.VERSION_1_3, LavaFlowSpirv.versionOf(supported));
+    }
+
+    @Test void downleveled_reportsUseAfterClose() {
+        ByteBuffer original = module(LavaFlowSpirv.VERSION_1_5);
+        LavaFlowSpirv.Downleveled downleveled = LavaFlowSpirv.downlevel(original, LavaFlowSpirv.VERSION_1_3);
+        downleveled.close();
+        downleveled.close();
+        assertThrows(IllegalStateException.class, downleveled::code);
     }
 
     @Test void describe_rendersVersionsReadably() {
