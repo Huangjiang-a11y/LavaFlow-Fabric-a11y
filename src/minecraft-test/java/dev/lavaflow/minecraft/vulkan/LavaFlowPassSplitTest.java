@@ -245,9 +245,10 @@ class LavaFlowPassSplitTest {
                     "第三笔进来前累计 6、再加 3 超过 7，这一笔之前必须拆一次");
             assertEquals(1, LavaFlowFrameStats.passGeometrySplitsTotal() - geometryBefore,
                     "这笔拆分要记在几何预算账上，不能和采样转换拆分混成同一笔");
+            // 顶点数在 submitRenderPass -> pass.end() 时入账，所以要在关闭通道之后再看。
+            encoder.submitRenderPass();
             assertEquals(9, LavaFlowFrameStats.passVerticesTotal() - verticesBefore,
                     "三笔各 3 顶点，顶点统计不受拆通道影响");
-            encoder.submitRenderPass();
 
             // 负面对照：把阈值调高到 1000，同样三笔、每笔 2 实例共 18 顶点，一次都不该拆。
             System.setProperty("lavaflow.maxPassVertices", "1000");
@@ -270,9 +271,9 @@ class LavaFlowPassSplitTest {
                     "负面对照：18 顶点低于阈值 1000，不应拆通道");
             assertEquals(0, LavaFlowFrameStats.passGeometrySplitsTotal() - controlGeometryBefore,
                     "负面对照：几何预算计数也不应增加");
+            encoder.submitRenderPass();
             assertEquals(18, LavaFlowFrameStats.passVerticesTotal() - controlVerticesBefore,
                     "2 实例的 3 顶点绘制要按 6 顶点计，三笔共 18");
-            encoder.submitRenderPass();
 
             device.completePending();
             pipeline.close(); pipeline = null;
