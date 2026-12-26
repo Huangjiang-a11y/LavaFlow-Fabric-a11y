@@ -30,7 +30,7 @@ class LavaFlowVulkan10SupportTest {
     }
 
     @Test
-    void dynamicRenderingDependenciesDependOnEffectiveVersion() {
+    void dynamicRenderingDependenciesDependOnDeviceVersion() {
         Set<String> all = Set.of(DEPTH_RESOLVE, RENDERPASS2, MULTIVIEW, MAINTENANCE2);
         assertTrue(LavaFlowVulkanContext.dynamicRenderingDependenciesMet(API_1_0, all),
                 "1.0 上依赖链齐全时应允许扩展路径");
@@ -49,8 +49,11 @@ class LavaFlowVulkan10SupportTest {
         assertFalse(LavaFlowVulkanContext.dynamicRenderingDependenciesMet(API_1_1,
                         Set.of(RENDERPASS2)),
                 "1.1 缺 depth_stencil_resolve 不得启用");
+        // 1.1 实例 + 1.2/1.3 设备（Android loader 上限在 1.1）：依赖扩展已经进核心，驱动不列扩展名。
         assertTrue(LavaFlowVulkanContext.dynamicRenderingDependenciesMet(API_1_2, Set.of()),
                 "1.2 起这些依赖已进核心");
+        assertTrue(LavaFlowVulkanContext.dynamicRenderingDependenciesMet(VK_MAKE_VERSION(1, 3, 0), Set.of()),
+                "1.3 设备上依赖同样已经进核心，不能按 1.1 实例的版本级去要求扩展名");
     }
 
     @Test

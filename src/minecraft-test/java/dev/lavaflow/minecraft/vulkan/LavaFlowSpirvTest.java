@@ -8,16 +8,18 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
- * Tests the SPIR-V version handling that lets a Vulkan 1.1 device consume the SPIR-V 1.5 modules the 26.3
- * frontend compiles.
+ * Tests the SPIR-V version handling that lets older devices consume the SPIR-V 1.5 modules the 26.3/26.4
+ * frontend compiles: the header version is lowered and, below SPIR-V 1.4, OpEntryPoint interface lists are
+ * normalized to Input/Output variables only.
  *
- * <p>Only the header is touched, so these tests build synthetic modules: a real one is not needed to prove
- * which bytes are rewritten, that everything else survives and that a module the device already accepts is
- * passed through by reference.
+ * <p>These tests build synthetic modules: a real one is not needed to prove which words are rewritten,
+ * that the rest survives, and that a module the device already accepts is passed through by reference.
  */
 class LavaFlowSpirvTest {
     private static final int MAGIC = 0x07230203;
@@ -26,6 +28,13 @@ class LavaFlowSpirvTest {
     private static final int SCHEMA = 0;
     /** Magic, version, generator, bound, schema, then one instruction word. */
     private static final int WORDS = 6;
+
+    private static final int OP_VARIABLE = 59;
+    private static final int OP_ENTRY_POINT = 15;
+    private static final int INPUT = 10;
+    private static final int UNIFORM_CONSTANT = 11;
+    private static final int OUTPUT = 12;
+    private static final int UNIFORM = 13;
 
     @BeforeEach
     void clearOverride() {
@@ -37,6 +46,62 @@ class LavaFlowSpirvTest {
         module.putInt(MAGIC).putInt(version).putInt(GENERATOR).putInt(BOUND).putInt(SCHEMA).putInt(0x00010001);
         module.flip();
         return module;
+    }
+
+    private static ByteBuffer rawModule(int version, int... bodyWords) {
+        ByteBuffer module = ByteBuffer.allocateDirect((5 + bodyWords.length) * 4).order(ByteOrder.LITTLE_ENDIAN);
+        module.putInt(MAGIC).putInt(version).putInt(GENERATOR).putInt(BOUND).putInt(SCHEMA);
+        for (int word : bodyWords) module.putInt(word);
+        module.flip();
+        return module;
+    }
+
+    /**
+     * A module with one entry point that lists four global variables in its SPIR-V 1.5 interface list,
+     * plus the four OpVariable declarations after it (the normal logical layout) and a trailing instruction.
+     */
+    private static ByteBuffer interfaceModule(int version) {
+        return rawModule(version,
+                // OpEntryPoint: model=4, id=20, name="main", interface=10,11,12,13 (9 words).
+                (9 << 16) | OP_ENTRY_POINT, 4, 20, 0x6e69616d, 0, INPUT, UNIFORM_CONSTANT, OUTPUT, UNIFORM,
+                // Four OpVariables with storage classes Input, UniformConstant, Output, Uniform.
+                (4 << 16) | OP_VARIABLE, 1, INPUT, 1,
+                (4 << 16) | OP_VARIABLE, 1, UNIFORM_CONSTANT, 0,
+                (4 << 16) | OP_VARIABLE, 1, OUTPUT, 3,
+                (4 << 16) | OP_VARIABLE, 1, UNIFORM, 2,
+                // OpTypeVoid, to prove the trailing instruction survives.
+                (2 << 16) | 19, 30);
+    }
+
+    private static int countInstructions(ByteBuffer module, int opcode) {
+        ByteBuffer m = module.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+        int count = 0;
+        int offset = 20;
+        while (offset + 4 <= m.limit()) {
+            int first = m.getInt(offset);
+            int wordCount = first >>> 16;
+            if (wordCount == 0 || offset + wordCount * 4 > m.limit()) break;
+            if ((first & 0xFFFF) == opcode) count++;
+            offset += wordCount * 4;
+        }
+        return count;
+    }
+
+    private static int[] entryPointWords(ByteBuffer module) {
+        ByteBuffer m = module.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+        int offset = 20;
+        while (offset + 4 <= m.limit()) {
+            int first = m.getInt(offset);
+            int wordCount = first >>> 16;
+            if (wordCount == 0 || offset + wordCount * 4 > m.limit()) return null;
+            if ((first & 0xFFFF) == OP_ENTRY_POINT) {
+                int[] words = new int[wordCount];
+                for (int i = 0; i < wordCount; i++) words[i] = m.getInt(offset + i * 4);
+                return words;
+            }
+            offset += wordCount * 4;
+        }
+        return null;
     }
 
     @Test void versionOf_readsHeaderWord() {
@@ -66,6 +131,65 @@ class LavaFlowSpirvTest {
             }
             assertEquals(MAGIC, after.getInt(0), "the magic must survive");
             assertEquals(LavaFlowSpirv.VERSION_1_5, before.getInt(4), "the caller's buffer must not be modified");
+        }
+    }
+
+    @Test void downlevel_stripsNonInterfaceVariablesBelowSpirv14() {
+        for (int target : new int[] {LavaFlowSpirv.VERSION_1_0, LavaFlowSpirv.VERSION_1_1,
+                LavaFlowSpirv.VERSION_1_2, LavaFlowSpirv.VERSION_1_3}) {
+            ByteBuffer original = interfaceModule(LavaFlowSpirv.VERSION_1_5);
+            int originalBytes = original.remaining();
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                ByteBuffer lowered = LavaFlowSpirv.downlevel(stack, original, target);
+                assertEquals(target, LavaFlowSpirv.versionOf(lowered));
+                int[] entryPoint = entryPointWords(lowered);
+                assertNotNull(entryPoint, "entry point must survive");
+                // 5 header words (opcode/model/id/name+/0) + Input + Output.
+                assertEquals(7, entryPoint.length, "uniform variables must leave the interface list");
+                assertEquals(4, entryPoint[1]);
+                assertEquals(20, entryPoint[2]);
+                assertEquals(0x6e69616d, entryPoint[3]);
+                assertEquals(0, entryPoint[4]);
+                assertEquals(INPUT, entryPoint[5]);
+                assertEquals(OUTPUT, entryPoint[6]);
+                assertEquals(originalBytes - 8, lowered.remaining(),
+                        "only the two non-Input/Output interface ids are removed");
+                assertEquals(4, countInstructions(lowered, OP_VARIABLE),
+                        "variable declarations themselves must be preserved");
+                assertEquals(1, countInstructions(lowered, 19),
+                        "instructions after the entry point must be preserved");
+                assertEquals(LavaFlowSpirv.VERSION_1_5, LavaFlowSpirv.versionOf(original));
+                assertEquals(originalBytes, original.remaining());
+
+                // Negative control: all four ids are present before lowering.
+                assertEquals(9, entryPointWords(original).length);
+            }
+        }
+    }
+
+    @Test void downlevel_keepsInterfaceListAtSpirv14AndAbove() {
+        ByteBuffer original = interfaceModule(LavaFlowSpirv.VERSION_1_6);
+        int originalBytes = original.remaining();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            ByteBuffer lowered = LavaFlowSpirv.downlevel(stack, original, LavaFlowSpirv.VERSION_1_5);
+            assertEquals(LavaFlowSpirv.VERSION_1_5, LavaFlowSpirv.versionOf(lowered));
+            int[] entryPoint = entryPointWords(lowered);
+            assertNotNull(entryPoint);
+            assertEquals(9, entryPoint.length, "SPIR-V 1.4+ still lists every global variable");
+            assertEquals(UNIFORM_CONSTANT, entryPoint[6]);
+            assertEquals(UNIFORM, entryPoint[8]);
+            assertEquals(originalBytes, lowered.remaining());
+        }
+    }
+
+    @Test void downlevel_toleratesMalformedInstructions() {
+        // First instruction claims 2 words but only one is present.
+        ByteBuffer malformed = rawModule(LavaFlowSpirv.VERSION_1_5, (2 << 16) | OP_ENTRY_POINT);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            ByteBuffer lowered = LavaFlowSpirv.downlevel(stack, malformed, LavaFlowSpirv.VERSION_1_0);
+            assertNotSame(malformed, lowered);
+            assertEquals(LavaFlowSpirv.VERSION_1_0, LavaFlowSpirv.versionOf(lowered));
+            assertEquals(malformed.remaining(), lowered.remaining(), "malformed module is only header-lowered");
         }
     }
 
