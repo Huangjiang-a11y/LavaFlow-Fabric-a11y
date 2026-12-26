@@ -584,18 +584,20 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     }
 
     /**
-     * Whether the extension dependency chain for {@code VK_KHR_dynamic_rendering} is complete at
-     * {@code effectiveApiVersion}. Above 1.2 its former dependencies are core; at 1.1 it still needs
-     * create_renderpass2 and depth_stencil_resolve; at 1.0 create_renderpass2 in turn needs multiview and
-     * maintenance2.
+     * Whether the extension dependency chain for {@code VK_KHR_dynamic_rendering} is complete for a
+     * physical device reporting {@code deviceApiVersion}. Promoted extensions are not required to be
+     * listed by the driver once the device's own version includes them, even when the instance was
+     * created at a lower version (Android loaders cap the instance at 1.1 while the device reports 1.2
+     * or 1.3). Above 1.2 all former dependencies are core; at 1.1 multiview and maintenance2 are core
+     * but create_renderpass2 and depth_stencil_resolve are still extensions; at 1.0 all four are needed.
      */
-    static boolean dynamicRenderingDependenciesMet(int effectiveApiVersion, Set<String> extensions) {
-        if (effectiveApiVersion >= API_1_2) return true;
+    static boolean dynamicRenderingDependenciesMet(int deviceApiVersion, Set<String> extensions) {
+        if (deviceApiVersion >= API_1_2) return true;
         if (!extensions.contains(DEPTH_STENCIL_RESOLVE_EXTENSION)
                 || !extensions.contains(CREATE_RENDERPASS2_EXTENSION)) {
             return false;
         }
-        if (effectiveApiVersion >= API_1_1) return true;
+        if (deviceApiVersion >= API_1_1) return true;
         return extensions.contains(MULTIVIEW_EXTENSION) && extensions.contains(MAINTENANCE2_EXTENSION);
     }
 
@@ -636,20 +638,18 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
         }
         int loader = API_1_0;
         try {
-            // vkEnumerateInstanceVersion 是 1.1 才有的入口；1.0 loader 不导出这个符号，
-            // 直接调 LWJGL 的包装会解引用空函数地址，所以先向 loader 问函数地址再决定。
-            if (org.lwjgl.vulkan.VK.getFunctionProvider()
-                    .getFunctionAddress("vkEnumerateInstanceVersion") != 0L) {
-                try (MemoryStack stack = stackPush()) {
-                    IntBuffer version = stack.mallocInt(1);
-                    if (org.lwjgl.vulkan.VK11.vkEnumerateInstanceVersion(version) == VK_SUCCESS) {
-                        int reported = version.get(0);
-                        if (reported > 0) loader = reported;
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-            // 1.0 loader 没有这个入口；保持 1.0。
+            // vkEnumerateInstanceVersion 是 1.1 才有的全局命令，由 loader / 驱动决定导出与否。
+            // 不能用 libvulkan 的原始 dlsym 结果代替 vkGetInstanceProcAddr(NULL, ...) 的解析：
+            // Android 等 loader 上两者并不保证一致，误判为 0 会把 1.2/1.3 设备静默降到 1.0。
+            // LWJGL 的 getInstanceVersionSupported 正是按规范走 vkGetInstanceProcAddr，并在命令
+            // 缺失（真正的 1.0 loader）或调用失败时返回 VK_API_VERSION_1_0。
+            int reported = org.lwjgl.vulkan.VK.getInstanceVersionSupported();
+            if (reported > 0) loader = reported;
+        } catch (Throwable failure) {
+            // 正常情况下 1.0 loader 只会让 getInstanceVersionSupported() 返回 1.0，不会抛异常；
+            // 走到这里说明探测本身出了问题，必须留下证据而不是悄悄退回 1.0。
+            System.getLogger("LavaFlow").log(System.Logger.Level.WARNING,
+                    "Vulkan instance version probe failed; assuming 1.0", failure);
         }
         int effective = Math.max(API_1_0, Math.min(loader, API_1_4));
         System.getLogger("LavaFlow").log(System.Logger.Level.INFO,
@@ -767,7 +767,7 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             // dynamic rendering / synchronization2 必须扩展开启，而且特性位只能通过 features2 查询。
             // 1.0 实例没有 features2 时不能凭扩展名猜，直接关闭。
             boolean canQueryDynamic = !core13 && properties2 && dynamicExt
-                    && dynamicRenderingDependenciesMet(effectiveApiVersion, extensions);
+                    && dynamicRenderingDependenciesMet(apiVersion, extensions);
             boolean canQuerySync2 = !core13 && properties2 && sync2Ext;
             boolean canQueryDivisor = properties2 && divisorExt;
             VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicFeatures =
