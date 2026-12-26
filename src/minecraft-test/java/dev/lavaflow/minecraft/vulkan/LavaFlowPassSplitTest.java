@@ -191,6 +191,124 @@ class LavaFlowPassSplitTest {
         }
     }
 
+    /**
+     * 单通道顶点预算（lavaflow.maxPassVertices）的正负对照：开 7 时三笔各 3 顶点，第三笔进来前
+     * 累计 6 会超过 7，于是且仅于是这一次拆通道；把阈值换成 1000 后同样三笔、每笔 2 实例共 18 顶点，
+     * 一次都不拆，顶点计数照样按 实例数×顶点数 入账。
+     */
+    @Test
+    void geometryBudgetSplitsOnlyWhenEnabledAndThresholdExceeded() throws Exception {
+        assumeTrue(displayAvailable(), "需要显示服务器才能创建 GLFW 窗口（本地可用 xvfb-run）");
+        assertTrue(LavaFlowFrameStats.enabled(),
+                "计数由 -Dlavaflow.frameStats=true 门控，关着时恒为 0，这条断言会空过；"
+                        + "属性只能设在 minecraftTest 任务上（见 build.gradle.kts）");
+        Map<String, String> saved = setSwitches(Map.of(
+                "lavaflow.validation", "true",
+                "lavaflow.maxPassVertices", "7"));
+        LavaFlowDevice device = null;
+        LavaFlowGpuTexture color = null;
+        LavaFlowGpuTexture sampled = null;
+        LavaFlowGpuSampler sampler = null;
+        RenderPipeline pipeline = null;
+        GpuTextureView colorView = null;
+        GpuTextureView sampledView = null;
+        long window = NULL;
+        try {
+            glfwDefaultWindowHints();
+            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+            window = glfwCreateWindow(320, 240, "LavaFlow geometry budget test", NULL, NULL);
+            assertNotEquals(NULL, window, "无法创建 GLFW 窗口");
+            exposeVulkanLoaderToLwjgl();
+            device = new LavaFlowDevice(window, (id, type) ->
+                    type == ShaderType.FRAGMENT ? FRAGMENT_SOURCE : VERTEX_SOURCE);
+            LavaFlowVulkanContext context = device.context();
+            CommandEncoderBackend encoder = device.createCommandEncoder();
+            color = new LavaFlowGpuTexture(device, ATTACHMENT_USAGE, "geometry budget test color",
+                    GpuFormat.RGBA8_UNORM, SIZE, SIZE, 1, 1);
+            sampled = new LavaFlowGpuTexture(device, GpuTexture.USAGE_TEXTURE_BINDING,
+                    "geometry budget test sampled", GpuFormat.RGBA8_UNORM, SIZE, SIZE, 1, 1);
+            sampledView = device.createTextureView(sampled, 0, 1);
+            sampler = (LavaFlowGpuSampler) device.createSampler(
+                    AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE,
+                    FilterMode.NEAREST, FilterMode.NEAREST, 1, OptionalDouble.empty());
+            pipeline = pipeline();
+            colorView = device.createTextureView(color, 0, 1);
+            RenderPassDescriptor descriptor = RenderPassDescriptor.create(() -> "geometry budget positive")
+                    .withColorAttachment(colorView, Optional.of(new Vector4f(0, 0, 0, 1)))
+                    .withRenderArea(new RenderPass.RenderArea(0, 0, SIZE, SIZE));
+            RenderPassBackend pass = encoder.createRenderPass(descriptor);
+            pass.setPipeline(pipeline);
+            pass.bindTexture("tex", sampledView, sampler);
+
+            long splitsBefore = LavaFlowFrameStats.passSplitsTotal();
+            long geometryBefore = LavaFlowFrameStats.passGeometrySplitsTotal();
+            long verticesBefore = LavaFlowFrameStats.passVerticesTotal();
+            pass.draw(3, 1, 0, 0);
+            pass.draw(3, 1, 0, 0);
+            assertEquals(0, LavaFlowFrameStats.passSplitsTotal() - splitsBefore,
+                    "6 个顶点还没超过预算 7，前两笔不拆");
+            pass.draw(3, 1, 0, 0);
+            assertEquals(1, LavaFlowFrameStats.passSplitsTotal() - splitsBefore,
+                    "第三笔进来前累计 6、再加 3 超过 7，这一笔之前必须拆一次");
+            assertEquals(1, LavaFlowFrameStats.passGeometrySplitsTotal() - geometryBefore,
+                    "这笔拆分要记在几何预算账上，不能和采样转换拆分混成同一笔");
+            // 顶点数在 submitRenderPass -> pass.end() 时入账，所以要在关闭通道之后再看。
+            encoder.submitRenderPass();
+            assertEquals(9, LavaFlowFrameStats.passVerticesTotal() - verticesBefore,
+                    "三笔各 3 顶点，顶点统计不受拆通道影响");
+
+            // 负面对照：把阈值调高到 1000，同样三笔、每笔 2 实例共 18 顶点，一次都不该拆。
+            System.setProperty("lavaflow.maxPassVertices", "1000");
+            RenderPassDescriptor controlDescriptor = RenderPassDescriptor.create(() -> "geometry budget negative")
+                    .withColorAttachment(colorView, Optional.of(new Vector4f(0, 0, 0, 1)))
+                    .withRenderArea(new RenderPass.RenderArea(0, 0, SIZE, SIZE));
+            RenderPassBackend control = encoder.createRenderPass(controlDescriptor);
+            control.setPipeline(pipeline);
+            control.bindTexture("tex", sampledView, sampler);
+            long controlSplitsBefore = LavaFlowFrameStats.passSplitsTotal();
+            long controlGeometryBefore = LavaFlowFrameStats.passGeometrySplitsTotal();
+            long controlVerticesBefore = LavaFlowFrameStats.passVerticesTotal();
+            control.draw(3, 2, 0, 0);
+            control.draw(3, 2, 0, 0);
+            control.draw(3, 2, 0, 0);
+            assertEquals(0, LavaFlowFrameStats.passSplitsTotal() - controlSplitsBefore,
+                    "负面对照：18 顶点低于阈值 1000，不应拆通道");
+            assertEquals(0, LavaFlowFrameStats.passGeometrySplitsTotal() - controlGeometryBefore,
+                    "负面对照：几何预算计数也不应增加");
+            encoder.submitRenderPass();
+            assertEquals(18, LavaFlowFrameStats.passVerticesTotal() - controlVerticesBefore,
+                    "2 实例的 3 顶点绘制要按 6 顶点计，三笔共 18");
+
+            device.completePending();
+            sampledView.close(); sampledView = null;
+            colorView.close(); colorView = null;
+            sampled.close(); sampled = null;
+            sampler.close(); sampler = null;
+            color.close(); color = null;
+            device.completePending();
+            device.close(); device = null;
+
+            assumeTrue(context.validationEnabled(),
+                    "验证层没装上：回收阶段没人看，这条断言没有意义，跳过（CI 指名断言会揪出跳过）");
+            assertTrue(context.validationMessages().isEmpty(),
+                    () -> "几何预算拆通道路径（含回收全程）产生了验证层告警： "
+                            + context.validationMessages());
+        } finally {
+            if (sampler != null) sampler.close();
+            if (sampledView != null) sampledView.close();
+            if (colorView != null) colorView.close();
+            if (sampled != null) sampled.close();
+            if (color != null) color.close();
+            if (device != null) {
+                device.completePending();
+                device.close();
+            }
+            if (window != NULL) glfwDestroyWindow(window);
+            restore(saved);
+        }
+    }
+
     /** The device compiles the frontend's pipeline record itself on first use, so there is nothing to close. */
     private static RenderPipeline pipeline() {
         BindGroupLayout bindGroup = BindGroupLayout.builder().withSampler("tex").build();

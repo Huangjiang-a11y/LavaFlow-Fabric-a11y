@@ -24,6 +24,33 @@ class LavaFlowFrameStatsTest {
     }
 
     @Test
+    void passGeometryStatisticsCountVerticesAndSeparateBudgetSplits() {
+        assertTrue(LavaFlowFrameStats.enabled(),
+                "计数由 -Dlavaflow.frameStats=true 门控，关着时断言会空过");
+        long verticesBefore = LavaFlowFrameStats.passVerticesTotal();
+        long splitsBefore = LavaFlowFrameStats.passSplitsTotal();
+        long geometryBefore = LavaFlowFrameStats.passGeometrySplitsTotal();
+
+        LavaFlowFrameStats.passRecorded("geo unit", 1, 2, 30);
+        LavaFlowFrameStats.passRecorded("geo unit", 1, 1, 10);
+        assertEquals(40, LavaFlowFrameStats.passVerticesTotal() - verticesBefore,
+                "两份通道的顶点数要累加进总账");
+        LavaFlowFrameStats.passRecorded("geo unit", 0, 0, -5);
+        assertEquals(40, LavaFlowFrameStats.passVerticesTotal() - verticesBefore,
+                "负顶点数不能把统计往回扣");
+
+        LavaFlowFrameStats.passSplit();
+        assertEquals(1, LavaFlowFrameStats.passSplitsTotal() - splitsBefore);
+        assertEquals(0, LavaFlowFrameStats.passGeometrySplitsTotal() - geometryBefore,
+                "负面对照：采样转换拆分只进总拆分账，不进几何预算账");
+        LavaFlowFrameStats.passSplit();
+        LavaFlowFrameStats.passGeometrySplit();
+        assertEquals(2, LavaFlowFrameStats.passSplitsTotal() - splitsBefore);
+        assertEquals(1, LavaFlowFrameStats.passGeometrySplitsTotal() - geometryBefore,
+                "几何预算拆分同时进总拆分账与几何预算账");
+    }
+
+    @Test
     void multiDrawEmulationIsSeparateFromIndirectCounters() {
         assertTrue(LavaFlowFrameStats.enabled(),
                 "计数由 -Dlavaflow.frameStats=true 门控，关着时断言会空过");

@@ -184,6 +184,10 @@ public final class LavaFlowLog {
         if (forcedVulkanVersion != null && !forcedVulkanVersion.isBlank()) {
             line.append("；强制 Vulkan 版本(forceVulkanVersion)=").append(forcedVulkanVersion.trim());
         }
+        String maxPassVertices = System.getProperty("lavaflow.maxPassVertices");
+        if (maxPassVertices != null && !maxPassVertices.isBlank()) {
+            line.append("；单通道顶点预算(maxPassVertices)=").append(maxPassVertices.trim());
+        }
         line.append("；半分辨率界面模糊(halfResBlur)=")
                 .append(dev.lavaflow.minecraft.blur.LavaFlowBlur.status());
         LOGGER.log(System.Logger.Level.INFO, line.toString());
