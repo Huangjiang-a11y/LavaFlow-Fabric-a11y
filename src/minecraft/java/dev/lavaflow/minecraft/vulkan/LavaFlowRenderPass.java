@@ -124,6 +124,23 @@ final class LavaFlowRenderPass implements RenderPassBackend {
 
     private static int passSeqIndex;
     private int seqDraws;
+    /** 这一份通道提交的顶点数（索引绘制按 indexCount × instanceCount，非索引按 vertexCount × instanceCount）。 */
+    private long seqVertices;
+    /** 当前这一次真正录进命令缓冲的 render pass 实例已提交的顶点数：通道被拆开后清零。 */
+    private long passVertices;
+    /**
+     * 单次 render pass 实例的顶点预算，{@code -Dlavaflow.maxPassVertices=N} 开启，缺省 0（不拆）。
+     *
+     * <p>Mali 的中间几何存储有每 render pass 上限（Errata 3781413 给 Midgard/Bifrost/Valhall 的默认值
+     * 是 180MB）。把一个高几何通道按顶点预算拆成多段、每段以 LOAD 续上附件，是验证"32 区块急转视角
+     * 的 VK_ERROR_DEVICE_LOST 是否由单通道几何尖峰撑爆中间几何池"的实验开关；它不改变画面语义，
+     * 只多付拆通道的 tile 存回/载入。0 或未设置表示关闭，非正整数按未设置处理并警告。
+     */
+    private long maxPassVertices;
+    private static String maxPassVerticesRawCache;
+    private static long maxPassVerticesCache;
+    private static final java.util.concurrent.atomic.AtomicBoolean GEOMETRY_SPLIT_REPORTED =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     // 每种绘制入口第一次被调用时打一行，用来确定地形究竟走哪个方法——上一轮把记录器挂在
     // drawIndexedIndirect 和 drawIndexed 上都没出东西，说明猜入口不如让入口自己报名。
@@ -344,6 +361,10 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      */
     LavaFlowRenderPass reset(RenderPassDescriptor descriptor) {
         this.descriptor = descriptor;
+        seqDraws = 0;
+        seqVertices = 0;
+        passVertices = 0;
+        maxPassVertices = maxPassVerticesSetting();
         uniforms.clear();
         pipeline = null;
         begun = false;
@@ -687,12 +708,13 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             // 通道序列不再逐条打印：只记进五秒汇总（按通道名聚合份数与平均绘制数），
             // 要看原始行加 -Dlavaflow.logPassRaw=true。
             if (LavaFlowFrameStats.enabled()) {
-                LavaFlowFrameStats.passRecorded(passLabel(), colorSlotCount(), seqDraws);
+                LavaFlowFrameStats.passRecorded(passLabel(), colorSlotCount(), seqDraws, seqVertices);
                 if (LavaFlowLog.PASS_RAW) reportPassSeq(passSequenceLine());
-                // 每份通道结束时归零：上一版忘了这一步，笔数在整局里累加，
-                // 于是 Main 报出十七万笔这种明显不可能是真的数字。
-                seqDraws = 0;
             }
+            // 每份通道结束时归零：上一版忘了这一步，笔数在整局里累加，
+            // 于是 Main 报出十七万笔这种明显不可能是真的数字。
+            seqDraws = 0;
+            seqVertices = 0;
             // 推迟结束时不能写时间戳（只许在通道外），交给 endPassNow 在真正结束后补。
             if (deferred) encoder.deferTimedPass(timedPass);
             else encoder.endTimedPass(timedPass);
@@ -794,6 +816,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         RenderPassDescriptor.Attachment depth = depthView == null ? null : depthAttachment();
         sb.append(" depth=").append(depth == null ? "none" : (depth.store() ? "store" : "dontstore"));
         sb.append(" draws=").append(seqDraws);
+        sb.append(" v=").append(seqVertices);
         RenderPass.RenderArea area = descriptor.renderArea();
         sb.append(" area=").append(area.width()).append('x').append(area.height());
         return sb.toString();
@@ -805,6 +828,8 @@ final class LavaFlowRenderPass implements RenderPassBackend {
 
     private void beginDynamic(MemoryStack stack, boolean resume) {
         LavaFlowFrameStats.passBegun(resume);
+        // 拆通道后重开的是新的一次 render pass 实例，几何预算从零重新计。
+        if (resume) passVertices = 0;
         int colorSlots = colorSlotCount();
         RenderPassDescriptor.Attachment depth = depthAttachment();
         VkRenderingAttachmentInfo.Buffer colorAttachments = VkRenderingAttachmentInfo.calloc(colorSlots, stack);
@@ -875,6 +900,8 @@ final class LavaFlowRenderPass implements RenderPassBackend {
 
     private void beginLegacy(MemoryStack stack, boolean resume) {
         LavaFlowFrameStats.passBegun(resume);
+        // 拆通道后重开的是新的一次 render pass 实例，几何预算从零重新计。
+        if (resume) passVertices = 0;
         int colorSlots = colorSlotCount();
         RenderPassDescriptor.Attachment depth = depthAttachment();
         int attachmentCount = depthView == null ? 0 : 1;
@@ -1084,6 +1111,79 @@ final class LavaFlowRenderPass implements RenderPassBackend {
      * attachment layout: barriers cannot be recorded inside a render pass. Dynamic state, the bound
      * pipeline, and descriptor bindings are command-buffer state and survive the boundary untouched.
      */
+    /**
+     * Reads {@code -Dlavaflow.maxPassVertices=N}，按原始字符串缓存：测试会在同一 JVM 里改开关，
+     * 所以每个通道 reset 时都重新查一次；非正整数与无法解析的值按 0（关闭）处理并警告一次。
+     */
+    private static long maxPassVerticesSetting() {
+        String raw = System.getProperty("lavaflow.maxPassVertices");
+        if (raw == null || raw.isBlank()) {
+            maxPassVerticesRawCache = null;
+            maxPassVerticesCache = 0L;
+            return 0L;
+        }
+        raw = raw.trim();
+        if (raw.equals(maxPassVerticesRawCache)) return maxPassVerticesCache;
+        long parsed = 0L;
+        try {
+            long value = Long.parseLong(raw);
+            if (value > 0L) parsed = value;
+            else if (value != 0L) {
+                LavaFlowLog.warn("config", "lavaflow.maxPassVertices=\"" + raw + "\" 不是正整数，按关闭(0)处理");
+            }
+        } catch (NumberFormatException ignored) {
+            LavaFlowLog.warn("config", "lavaflow.maxPassVertices=\"" + raw + "\" 不是正整数，按关闭(0)处理");
+        }
+        maxPassVerticesRawCache = raw;
+        maxPassVerticesCache = parsed;
+        return parsed;
+    }
+
+    /** 一笔绘制会提交的顶点数；非正数按 0 计，避免负数或溢出污染预算。 */
+    private static long verticesOf(int count, int instances) {
+        if (count <= 0 || instances <= 0) return 0L;
+        return (long) count * instances;
+    }
+
+    /**
+     * 在录制这一笔绘制之前检查本通道实例的顶点预算，超了就把通道拆开、以 LOAD 续上附件再画。
+     * 本段一笔都还没画时不拆——一笔绘制本身无法再分；多子通道通道也不拆（重开会让子通道回到 0、
+     * DONT_STORE 附件丢内容，和 splitForSampledTransitions 的判据相同）。
+     */
+    private void maybeSplitForGeometryBudget(long incomingVertices) {
+        if (maxPassVertices <= 0L || incomingVertices <= 0L) return;
+        if (!begun || ended || passVertices == 0L) return;
+        if (descriptor.layout().subpasses().size() > 1) return;
+        if (passVertices + incomingVertices <= maxPassVertices) return;
+        splitPassForGeometryBudget();
+    }
+
+    private void splitPassForGeometryBudget() {
+        LavaFlowFrameStats.passSplit();
+        LavaFlowFrameStats.passGeometrySplit();
+        if (GEOMETRY_SPLIT_REPORTED.compareAndSet(false, true)) {
+            LavaFlowLog.info("pass", "[split] geometry budget engaged: maxPassVertices=" + maxPassVertices
+                    + " pass=\"" + passLabel() + "\"");
+        }
+        if (context.dynamicRendering() && renderPass == 0) cmdEndRendering(encoder.commandBuffer());
+        else vkCmdEndRenderPass(encoder.commandBuffer());
+        encoder.markRenderPassClosed();
+        try (MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            encoder.flushPendingBarriersOut(stack);
+            if (context.dynamicRendering() && renderPass == 0) beginDynamic(stack, true);
+            else beginLegacy(stack, true);
+        }
+        encoder.markRenderPassOpen();
+        passVertices = 0L;
+    }
+
+    /** 记一笔已录制的顶点数：seq 供五秒汇总按通道聚合，pass 供单通道几何预算判断。 */
+    private void noteDrawVertices(long vertices) {
+        if (vertices <= 0L) return;
+        seqVertices += vertices;
+        passVertices += vertices;
+    }
+
     /**
      * Flushes a pending buffer-write dependency before a draw, keeping the barrier outside the pass.
      *
@@ -1385,10 +1485,15 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         return !resume && attachment != null && attachment.clearValue() != null;
     }
 
-    /** 该附件的 load op：能清就清，否则按 load 标志决定是保留还是不用。 */
+    /**
+     * 该附件的 load op：能清就清；拆通道重开（resume）时必须 LOAD 第一段 STORE 下来的内容，
+     * 与 legacy 的 {@link #resumeRenderPass()} 判据一致（按 store 而不是 load）；首次打开才按 load 标志。
+     */
     private static int loadOp(RenderPassDescriptor.Attachment attachment, boolean resume) {
         if (clears(attachment, resume)) return VK_ATTACHMENT_LOAD_OP_CLEAR;
-        return attachment != null && attachment.load() ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        if (attachment == null) return VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        if (resume) return attachment.store() ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        return attachment.load() ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     }
 
     /**
@@ -1551,6 +1656,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         }
     }
     @Override public void drawIndexed(int indexCount, int instanceCount, int firstIndex, int baseVertex, int firstInstance) {
+        long vertices = verticesOf(indexCount, instanceCount);
         seqDraws++;
         // 和两条 indirect 路径同一件事：绘制前必须把"缓冲被写过"的依赖建立起来。
         // 这条以前漏了 —— 只有 drawIndirect / drawIndexedIndirect 会调它，于是凡是通过
@@ -1558,6 +1664,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         // 之后，剩下的非间接绘制（实体、方块实体、第一人称手臂）正好走这条路，真机表现就是
         // 尖刺变少但没消失。
         flushPendingBufferBarrier();
+        maybeSplitForGeometryBudget(vertices);
         if (encoder.hasPendingBarriersIn()) {
             try (MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) { encoder.flushPendingBarriersIn(stack); }
         }
@@ -1571,6 +1678,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         }
         if (DEBUG_DRAWS) logIndexedDraw(indexCount, firstIndex, baseVertex);
         if (LavaFlowDataWatch.ENABLED) noteTerrainHandles();
+        noteDrawVertices(vertices);
         vkCmdDrawIndexed(encoder.commandBuffer(), indexCount, instanceCount, firstIndex, baseVertex, firstInstance);
     }
     /**
@@ -1624,12 +1732,15 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                     record += VkMultiDrawIndexedInfoEXT.SIZEOF;
                     continue;
                 }
+                long vertices = verticesOf(arrayIndexCount, instanceCount);
+                maybeSplitForGeometryBudget(vertices);
                 vkCmdDrawIndexed(commandBuffer,
                         arrayIndexCount,
                         instanceCount,
                         MemoryUtil.memGetInt(record + VkMultiDrawIndexedInfoEXT.FIRSTINDEX),
                         MemoryUtil.memGetInt(record + VkMultiDrawIndexedInfoEXT.VERTEXOFFSET),
                         firstInstance);
+                noteDrawVertices(vertices);
                 record += VkMultiDrawIndexedInfoEXT.SIZEOF;
                 LavaFlowFrameStats.multiDrawEmulated(1);
             }
@@ -1645,7 +1756,10 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                 LavaFlowFrameStats.multiDrawSkipped(1);
                 continue;
             }
+            long vertices = verticesOf(indexCount, instanceCount);
+            maybeSplitForGeometryBudget(vertices);
             vkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
+            noteDrawVertices(vertices);
             LavaFlowFrameStats.multiDrawEmulated(1);
         }
     }
@@ -1684,6 +1798,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         }
         packedCommands.clear();
         int packed = 0;
+        long packedVertices = 0L;
         for (int draw = 0; draw < drawCount; draw++) {
             int indexCount;
             int firstIndex;
@@ -1706,6 +1821,7 @@ final class LavaFlowRenderPass implements RenderPassBackend {
             packedCommands.putInt(indexCount).putInt(instanceCount)
                     .putInt(firstIndex).putInt(vertexOffset).putInt(firstInstance);
             packed++;
+            packedVertices += verticesOf(indexCount, instanceCount);
         }
         if (packed == 0) return;
         if (!PACK_LOGGED && LavaFlowLog.LOG_PACK) {
@@ -1721,6 +1837,8 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         MemoryUtil.memCopy(MemoryUtil.memAddress(packedCommands), MemoryUtil.memAddress(parameters.data()),
                 packedCommands.remaining());
         GpuBufferSlice slice = parameters.slice();
+        maybeSplitForGeometryBudget(packedVertices);
+        noteDrawVertices(packedVertices);
         vkCmdDrawIndexedIndirectClamped(commandBuffer, ((LavaFlowGpuBuffer) slice.buffer()).handle(),
                 slice.offset(), packed);
         LavaFlowFrameStats.indirectNative(packed);
@@ -1781,6 +1899,10 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         encoder.noteBufferTouched(parameters.handle());
         if (count <= 1 || context.multiDrawIndirect()) {
             // drawCount 的上限是 limits.maxDrawIndirectCount，multiDrawIndirect 只说明它可以大于 1。
+            // 参数主机可读时顺手核对本批顶点数，供 per-pass 几何统计与预算拆通道；不可读就只能记条数。
+            long vertices = readIndirectVertices(parameters, buffer.offset(), count, true);
+            if (vertices >= 0L) maybeSplitForGeometryBudget(vertices);
+            if (vertices > 0L) noteDrawVertices(vertices);
             vkCmdDrawIndexedIndirectClamped(encoder.commandBuffer(), parameters.handle(),
                     buffer.offset(), count);
             LavaFlowFrameStats.indirectNative(count);
@@ -1836,23 +1958,63 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                 LavaFlowFrameStats.indirectSkipped(1);
                 continue;
             }
+            long vertices = verticesOf(indexCount, instances);
+            maybeSplitForGeometryBudget(vertices);
             vkCmdDrawIndexed(commandBuffer, indexCount, instances,
                     MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.FIRSTINDEX),
                     MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.VERTEXOFFSET),
                     MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.FIRSTINSTANCE));
+            noteDrawVertices(vertices);
             LavaFlowFrameStats.indirectExpanded(1);
         }
+    }
+
+    /**
+     * 主机可读时数一份 indirect 参数里的顶点总数；不可读返回 -1（表示未知，不当作 0 顶点）。
+     * 只在参数缓冲内容由主机写就（hostAuthoritative）时读，避免把 GPU 还没写完的旧值当准。
+     * 统计/预算都没开时直接返回 -1，不给原生 indirect 路径增加额外读取。
+     */
+    private long readIndirectVertices(LavaFlowGpuBuffer parameters, long offset, int count,
+                                      boolean indexed) {
+        if (count <= 0) return 0L;
+        if (maxPassVertices <= 0L && !LavaFlowFrameStats.enabled()) return -1L;
+        long hostBase = parameters.mappedPhysicalBase;
+        if (!parameters.hostAuthoritative()
+                || !LavaFlowGpuBuffer.canReadParameters(hostBase, parameters.hostVisible())) {
+            return -1L;
+        }
+        int stride = indexed ? VkDrawIndexedIndirectCommand.SIZEOF : VkDrawIndirectCommand.SIZEOF;
+        int bytes = count * stride;
+        long base = encoder.readbackScratch(bytes);
+        if (!parameters.tryReadBack(offset, bytes, base)) return -1L;
+        long vertices = 0L;
+        for (int draw = 0; draw < count; draw++) {
+            long command = base + (long) draw * stride;
+            if (indexed) {
+                int indexCount = MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.INDEXCOUNT);
+                int instances = MemoryUtil.memGetInt(command + VkDrawIndexedIndirectCommand.INSTANCECOUNT);
+                vertices += verticesOf(indexCount, instances);
+            } else {
+                int vertexCount = MemoryUtil.memGetInt(command + VkDrawIndirectCommand.VERTEXCOUNT);
+                int instances = MemoryUtil.memGetInt(command + VkDrawIndirectCommand.INSTANCECOUNT);
+                vertices += verticesOf(vertexCount, instances);
+            }
+        }
+        return vertices;
     }
     // drawMultipleIndexed is frontend work in 26.3 -- FrontendRenderPass walks the draws itself and
     // drives setVertexBuffer / setIndexBuffer / drawIndexed, so RenderPassBackend no longer has it.
     @Override public void draw(int vertexCount, int instanceCount, int firstVertex, int firstInstance) {
+        long vertices = verticesOf(vertexCount, instanceCount);
         seqDraws++;
         flushPendingBufferBarrier();
+        maybeSplitForGeometryBudget(vertices);
         if (encoder.hasPendingBarriersIn()) {
             try (MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) { encoder.flushPendingBarriersIn(stack); }
         }
         pushDescriptors();
         noteDrawKind("draw");
+        noteDrawVertices(vertices);
         vkCmdDraw(encoder.commandBuffer(), vertexCount, instanceCount, firstVertex, firstInstance);
     }
     @Override public void multiDraw(IntBuffer counts, int firstInstance, int instanceCount, int firstVertex) { unsupported(); }
@@ -1868,6 +2030,9 @@ final class LavaFlowRenderPass implements RenderPassBackend {
         encoder.noteBufferTouched(parameters.handle());
         if (count <= 1 || context.multiDrawIndirect()) {
             // 非索引版同样受 maxDrawIndirectCount 限制。
+            long vertices = readIndirectVertices(parameters, buffer.offset(), count, false);
+            if (vertices >= 0L) maybeSplitForGeometryBudget(vertices);
+            if (vertices > 0L) noteDrawVertices(vertices);
             vkCmdDrawIndirectClamped(encoder.commandBuffer(), parameters.handle(), buffer.offset(), count);
             LavaFlowFrameStats.indirectNative(count);
             return;
@@ -1908,9 +2073,12 @@ final class LavaFlowRenderPass implements RenderPassBackend {
                 LavaFlowFrameStats.indirectSkipped(1);
                 continue;
             }
+            long vertices = verticesOf(vertexCount, instances);
+            maybeSplitForGeometryBudget(vertices);
             vkCmdDraw(encoder.commandBuffer(), vertexCount, instances,
                     MemoryUtil.memGetInt(command + VkDrawIndirectCommand.FIRSTVERTEX),
                     MemoryUtil.memGetInt(command + VkDrawIndirectCommand.FIRSTINSTANCE));
+            noteDrawVertices(vertices);
             LavaFlowFrameStats.indirectExpanded(1);
         }
     }
