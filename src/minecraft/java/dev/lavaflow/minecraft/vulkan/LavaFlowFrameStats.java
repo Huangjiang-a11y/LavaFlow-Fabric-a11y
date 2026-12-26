@@ -43,17 +43,27 @@ public final class LavaFlowFrameStats {
     private static long lastReportNanos;
     /** 本报告窗口实际记录的帧数；与真实经过时间配对算 fps，不受 600 帧滚动窗口跨度影响。 */
     private static long windowFrames;
-    /** 五秒窗口内每份通道的聚合：{份数, 绘制次数, 颜色附件数}，键是通道名。以前这些逐条打印。 */
+    /**
+     * 五秒窗口内每份通道的聚合：{份数, 绘制总次数, 最大颜色附件数, 顶点总数, 单份最大顶点数}，
+     * 键是通道名。顶点数用来对照 Mali 每 render pass 的中间几何池上限（Errata 3781413 默认 180MB），
+     * 只看平均绘制数看不出某一份地形通道突然提交了几百万顶点这种尖峰。
+     */
     private static final java.util.Map<String, long[]> passCounts = new java.util.LinkedHashMap<>();
 
     /** 通道结束时记一笔，代替逐条 [pass-seq] 行。 */
-    static void passRecorded(String label, int colors, int draws) {
+    static void passRecorded(String label, int colors, int draws, long vertices) {
         if (!ENABLED) return;
-        long[] slot = passCounts.computeIfAbsent(label, k -> new long[3]);
+        long v = Math.max(0L, vertices);
+        passVerticesRecorded += v;
+        long[] slot = passCounts.computeIfAbsent(label, k -> new long[5]);
         slot[0]++;
         slot[1] += draws;
         if (colors > slot[2]) slot[2] = colors;
+        slot[3] += v;
+        if (v > slot[4]) slot[4] = v;
     }
+    private static long passVerticesRecorded;
+    static long passVerticesTotal() { return passVerticesRecorded; }
     private static long totalFrames;
     public static long totalFrames() { return totalFrames; }
     private static long descriptorSets;
@@ -141,6 +151,9 @@ public final class LavaFlowFrameStats {
     private static long indexBufferBindRepeatsAtReport;
     private static long passSplits;
     private static long passSplitsAtReport;
+    /** 其中由 -Dlavaflow.maxPassVertices=N 的几何预算触发的拆通道次数。 */
+    private static long passGeometrySplits;
+    private static long passGeometrySplitsAtReport;
     // GPU execution time, sampled by the encoder's timestamp queries. Reported as an average over the same
     // window as everything else, and only when the device can actually time work — gpuFramesAtReport is what
     // tells a window with no samples from a frame whose GPU time was zero.
@@ -393,6 +406,12 @@ public final class LavaFlowFrameStats {
         passSplits++;
     }
 
+    /** 其中由单通道顶点预算（lavaflow.maxPassVertices）触发的拆通道次数。 */
+    public static void passGeometrySplit() {
+        if (!ENABLED) return;
+        passGeometrySplits++;
+    }
+
     /**
      * Records one finished frame's GPU execution time in milliseconds, as measured by the encoder's
      * timestamp queries.
@@ -527,6 +546,7 @@ public final class LavaFlowFrameStats {
 
     static long indexBufferBindRepeatsTotal() { return indexBufferBindRepeats; }
     static long passSplitsTotal() { return passSplits; }
+    static long passGeometrySplitsTotal() { return passGeometrySplits; }
     static long gpuFramesTotal() { return gpuFrames; }
     static double gpuMillisTotal() { return gpuMillis; }
     static long descriptorPushesTotal() { return descriptorPushes; }
@@ -702,6 +722,7 @@ public final class LavaFlowFrameStats {
         indexBufferBindCallsAtReport = indexBufferBindCalls;
         indexBufferBindRepeatsAtReport = indexBufferBindRepeats;
         passSplitsAtReport = passSplits;
+        passGeometrySplitsAtReport = passGeometrySplits;
         gpuFramesAtReport = gpuFrames;
         gpuMillisAtReport = gpuMillis;
         descriptorPushesAtReport = descriptorPushes;
@@ -772,6 +793,9 @@ public final class LavaFlowFrameStats {
                         / (double) (indexBufferBindCalls - indexBufferBindCallsAtReport);
         double passSplitsPerFrame = framesSince == 0 ? 0
                 : (passSplits - passSplitsAtReport) / (double) framesSince;
+        long geometrySplitsSince = passGeometrySplits - passGeometrySplitsAtReport;
+        double geometrySplitsPerFrame = framesSince == 0 ? 0
+                : geometrySplitsSince / (double) framesSince;
         long gpuSamplesSince = gpuFrames - gpuFramesAtReport;
         double gpuMillisPerFrame = gpuSamplesSince == 0 ? 0
                 : (gpuMillis - gpuMillisAtReport) / gpuSamplesSince;
@@ -792,13 +816,17 @@ public final class LavaFlowFrameStats {
                 : (passGpuFrameMillis - passGpuFrameMillisAtReport) / gpuSamplesSince;
         double outsideMillisPerFrame = gpuMillisPerFrame - passMillisPerFrame;
         List<String> lines = new ArrayList<>();
-        lines.add(String.format(
+        StringBuilder frameLine = new StringBuilder(String.format(
                 "[lavaflow:frame] %.1fs %d帧 fps=%.1f p50=%.2fms mean=%.2f p99=%.2f min=%.2f"
                         + " gpu=%s outside=%.2f passes=%.1f splits=%.2f",
                 elapsedSeconds, framesInWindow, fps, medianMillis, meanMillis,
                 p99Millis, minMillis,
                 gpuSamplesSince == 0 ? "-" : String.format("%.2f", gpuMillisPerFrame),
                 outsideMillisPerFrame, passesPerFrame, passSplitsPerFrame));
+        if (geometrySplitsSince > 0) {
+            frameLine.append(String.format(" gsplits=%.2f", geometrySplitsPerFrame));
+        }
+        lines.add(frameLine.toString());
         if (mapsSince != 0) {
             lines.add(String.format("[lavaflow:map] map 调用=%.1f 次/帧（本窗口 %d 次）",
                     framesSince == 0 ? 0 : (double) mapsSince / framesSince, mapsSince));
@@ -883,31 +911,54 @@ public final class LavaFlowFrameStats {
      * {@code other} so the line stays one readable screen. Labels are the frontend's own pass names, with
      * spaces turned into underscores so the line stays tokenisable.
      */
-    /** 窗口内的通道聚合：按份数排，前八个列出，其余折成 +N，一份一行记不下了。 */
+    /**
+     * 窗口内的通道聚合：按份数排，前八个列出，其余折成 +N，一份一行记不下了。
+     * 每项 {@code v=平均/单份最大} 是提交顶点数；行首 {@code peakV=N@标签} 是窗口单份通道的最高顶点数。
+     */
     private static String passCountLine(long framesSince) {
         List<Map.Entry<String, long[]>> entries = new ArrayList<>(passCounts.entrySet());
         entries.sort((a, b) -> Long.compare(b.getValue()[0], a.getValue()[0]));
         long total = 0;
-        for (Map.Entry<String, long[]> entry : entries) total += entry.getValue()[0];
+        long peakVertices = 0;
+        String peakLabel = null;
+        for (Map.Entry<String, long[]> entry : entries) {
+            long[] value = entry.getValue();
+            total += value[0];
+            if (value[4] > peakVertices) {
+                peakVertices = value[4];
+                peakLabel = entry.getKey();
+            }
+        }
         StringBuilder line = new StringBuilder("[lavaflow:pass] ").append(total).append("份/")
                 .append(framesSince).append("帧");
+        if (peakVertices > 0) {
+            line.append(" peakV=").append(peakVertices);
+            if (peakLabel != null) line.append('@').append(peakLabel.replace(' ', '_'));
+        }
         int shown = 0;
         long restCount = 0;
         long restDraws = 0;
+        long restVertices = 0;
+        long restMaxVertices = 0;
         for (Map.Entry<String, long[]> entry : entries) {
             long[] value = entry.getValue();
+            long passes = Math.max(1, value[0]);
             if (shown < 8) {
                 line.append(shown == 0 ? " " : " | ").append(entry.getKey().replace(' ', '_'))
                         .append('\u00d7').append(value[0])
-                        .append(" d=").append(value[1] / Math.max(1, value[0]));
+                        .append(" d=").append(value[1] / passes)
+                        .append(" v=").append(value[3] / passes).append('/').append(value[4]);
                 shown++;
             } else {
                 restCount += value[0];
                 restDraws += value[1];
+                restVertices += value[3];
+                if (value[4] > restMaxVertices) restMaxVertices = value[4];
             }
         }
         if (restCount > 0) {
-            line.append(" | +").append(restCount).append("份 d=").append(restDraws / restCount);
+            line.append(" | +").append(restCount).append("份 d=").append(restDraws / restCount)
+                    .append(" v=").append(restVertices / restCount).append('/').append(restMaxVertices);
         }
         return line.toString();
     }
