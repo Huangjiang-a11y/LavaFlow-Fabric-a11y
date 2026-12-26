@@ -282,9 +282,19 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
         }
         if (debugUtils) extensions.add(EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
         instanceApiVersion = probeInstanceApiVersion();
+        boolean minimalExtensions = Boolean.getBoolean("lavaflow.minimalExtensions");
+        if (minimalExtensions) {
+            LOGGER.log(System.Logger.Level.INFO,
+                    LavaFlowLog.t("lavaflow.minimalExtensions=true：只启用 Vulkan {0}.{1} 核心能力与必需的 surface/swapchain 扩展，禁用可选扩展",
+                            "lavaflow.minimalExtensions=true: only Vulkan {0}.{1} core capabilities and required surface/swapchain extensions are enabled; optional extensions are disabled"),
+                    instanceApiVersion >>> 22, (instanceApiVersion >>> 12) & 0x3FF);
+        }
         // A 1.0 instance has no core vkGetPhysicalDeviceFeatures2/Properties2; the KHR extension is
         // the only way to query feature bits or maintenance3 there, and only if the loader offers it.
+        // Under minimalExtensions it is skipped: it is optional, and without it the 1.0 core feature
+        // query and legacy paths are exactly what should be exercised.
         khrPhysicalDeviceProperties2 = instanceApiVersion < API_1_1
+                && !minimalExtensions
                 && instanceExtensionAvailable(
                         org.lwjgl.vulkan.KHRGetPhysicalDeviceProperties2
                                 .VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
@@ -487,6 +497,18 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
             drawIndirectFirstInstance = false;
         if (baselineDevice || Boolean.getBoolean("lavaflow.forceNoVertexAttributeDivisor")) vertexAttributeDivisor = false;
         if (baselineDevice || Boolean.getBoolean("lavaflow.forceNoFillModeNonSolid")) fillModeNonSolid = false;
+        // lavaflow.minimalExtensions keeps only core capabilities of the effective Vulkan version;
+        // every optional extension path is turned off (including KHR properties2 on 1.0, see createInstance).
+        boolean minimalExtensions = Boolean.getBoolean("lavaflow.minimalExtensions");
+        if (minimalExtensions) {
+            pushDescriptors = keepWithMinimalExtensions(true, false, pushDescriptors);
+            dynamicRendering = keepWithMinimalExtensions(true, dynamicRenderingCore, dynamicRendering);
+            synchronization2 = keepWithMinimalExtensions(true, synchronization2Core, synchronization2);
+            vertexAttributeDivisor = keepWithMinimalExtensions(true, false, vertexAttributeDivisor);
+            LOGGER.log(System.Logger.Level.INFO,
+                    "lavaflow.minimalExtensions=true: dynamicRendering={0} (core={1}), synchronization2={2} (core={3}), pushDescriptors=false, vertexAttributeDivisor=false",
+                    dynamicRendering, dynamicRenderingCore, synchronization2, synchronization2Core);
+        }
         queryMaxMemoryAllocationSize();
     }
 
@@ -581,6 +603,15 @@ public final class LavaFlowVulkanContext implements AutoCloseable {
     /** Whether a vulkan 1.1-style features2/properties2 query is available for this instance. */
     static boolean properties2QueryAvailable(int instanceApiVersion, boolean khrProperties2Enabled) {
         return instanceApiVersion >= API_1_1 || khrProperties2Enabled;
+    }
+
+    /**
+     * Whether a capability survives {@code lavaflow.minimalExtensions}: when enabled, only core
+     * capabilities of the effective Vulkan version are kept and every optional extension path is
+     * disabled. With the switch off this is simply whether the device supports the capability.
+     */
+    static boolean keepWithMinimalExtensions(boolean minimalExtensions, boolean core, boolean supported) {
+        return supported && (!minimalExtensions || core);
     }
 
     /**

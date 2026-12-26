@@ -188,6 +188,7 @@ public final class LavaFlowLog {
             {"noTransitionBatch", "lavaflow.noTransitionBatch", "关闭转换合批"},
             {"mergeCandidates", "lavaflow.mergeCandidates", "通道合并诊断"},
             {"mergeCandidates", "lavaflow.mergeCandidates", "通道合并候选/原因"},
+            {"minimalExtensions", "lavaflow.minimalExtensions", "最少扩展(仅当前版本核心)"},
         };
         StringBuilder line = new StringBuilder("[lavaflow:config] ");
         int on = 0;
@@ -213,6 +214,10 @@ public final class LavaFlowLog {
         } else {
             line.append("；合并白名单(passMergeLabels)=")
                     .append(mergeLabels.trim().replace('_', ' ').replace('+', ' '));
+        }
+        String forcedVulkanVersion = System.getProperty("lavaflow.forceVulkanVersion");
+        if (forcedVulkanVersion != null && !forcedVulkanVersion.isBlank()) {
+            line.append("；强制 Vulkan 版本(forceVulkanVersion)=").append(forcedVulkanVersion.trim());
         }
         line.append("；半分辨率界面模糊(halfResBlur)=")
                 .append(dev.lavaflow.minecraft.blur.LavaFlowBlur.status());

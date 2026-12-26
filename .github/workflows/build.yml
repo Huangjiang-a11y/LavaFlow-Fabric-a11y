@@ -170,7 +170,7 @@ jobs:
         run: |
           report=build/test-results/minecraftTest/TEST-dev.lavaflow.minecraft.vulkan.LavaFlowVulkanContextTest.xml
           test -f "$report" || { echo "::error::$report is missing"; exit 1; }
-          for method in startsOnADeviceWithNothingButSwapchain startsOnAForcedVulkan10Instance; do
+          for method in startsOnADeviceWithNothingButSwapchain startsOnAForcedVulkan10Instance startsOnForcedVulkan10WithMinimalExtensions startsWithMinimalExtensionsAtForcedVulkan12; do
             grep -q "testcase name=\"$method" "$report" \
               || { echo "::error::$method did not run"; exit 1; }
           done

@@ -135,4 +135,63 @@ class LavaFlowVulkanContextTest {
             restore(saved);
         }
     }
+
+    @Test
+    void startsOnForcedVulkan10WithMinimalExtensions() throws IOException {
+        assumeTrue(displayAvailable(), "需要显示服务器才能初始化 SDL 视频子系统（本地可用 xvfb-run）");
+
+        Map<String, String> saved = setSwitches(Map.of(
+                "lavaflow.forceVulkanVersion", "1.0",
+                "lavaflow.minimalExtensions", "true"));
+        try {
+            assumeTrue(SDL_Init(SDL_INIT_VIDEO), "SDL 视频子系统初始化失败");
+            exposeVulkanLoaderToLwjgl();
+
+            try (LavaFlowVulkanContext context = new LavaFlowVulkanContext()) {
+                assertEquals(VK_MAKE_VERSION(1, 0, 0), context.instanceApiVersion(),
+                        "forceVulkanVersion=1.0 应把实例钉在 1.0");
+                assertEquals(VK_MAKE_VERSION(1, 0, 0), context.featureLevel(),
+                        "1.0 实例的有效版本级也必须是 1.0");
+                assertFalse(context.pushDescriptors(), "minimalExtensions 不应启用 push descriptor 扩展");
+                assertFalse(context.dynamicRendering(), "minimalExtensions 不应启用 dynamic rendering 扩展");
+                assertFalse(context.dynamicRenderingCore(), "1.0 实例不可能有核心动态渲染");
+                assertFalse(context.synchronization2(), "minimalExtensions 不应启用 synchronization2 扩展");
+                assertFalse(context.vertexAttributeDivisor(), "minimalExtensions 不应启用顶点属性除数扩展");
+                assertTrue(context.maxMemoryAllocationSize() > 0,
+                        "minimalExtensions 下内存上限仍应回退到堆大小");
+            }
+        } finally {
+            SDL_Quit();
+            restore(saved);
+        }
+    }
+
+    @Test
+    void startsWithMinimalExtensionsAtForcedVulkan12() throws IOException {
+        assumeTrue(displayAvailable(), "需要显示服务器才能初始化 SDL 视频子系统（本地可用 xvfb-run）");
+
+        Map<String, String> saved = setSwitches(Map.of(
+                "lavaflow.forceVulkanVersion", "1.2",
+                "lavaflow.minimalExtensions", "true"));
+        try {
+            assumeTrue(SDL_Init(SDL_INIT_VIDEO), "SDL 视频子系统初始化失败");
+            exposeVulkanLoaderToLwjgl();
+
+            try (LavaFlowVulkanContext context = new LavaFlowVulkanContext()) {
+                assertEquals(VK_MAKE_VERSION(1, 2, 0), context.instanceApiVersion(),
+                        "forceVulkanVersion=1.2 应把实例钉在 1.2");
+                assertFalse(context.core13(), "强制 1.2 实例不能使用核心 1.3 入口");
+                assertFalse(context.pushDescriptors(), "minimalExtensions 不应启用 push descriptor 扩展");
+                assertFalse(context.dynamicRendering(),
+                        "1.2 上的 dynamic rendering 只有扩展路径，minimalExtensions 应关闭它");
+                assertFalse(context.synchronization2(),
+                        "1.2 上的 synchronization2 只有扩展路径，minimalExtensions 应关闭它");
+                assertFalse(context.vertexAttributeDivisor(), "minimalExtensions 不应启用顶点属性除数扩展");
+                assertTrue(context.maxMemoryAllocationSize() > 0);
+            }
+        } finally {
+            SDL_Quit();
+            restore(saved);
+        }
+    }
 }
