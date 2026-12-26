@@ -218,11 +218,12 @@ final class LavaFlowRenderPipeline implements BackendRenderPipeline {
     }
 
     private long createShaderModule(ByteBuffer spirv) {
-        try (MemoryStack stack = stackPush()) {
+        try (MemoryStack stack = stackPush();
+             LavaFlowSpirv.Downleveled downleveled = LavaFlowSpirv.downlevel(spirv, device.context().maxSpirvVersion())) {
             // The frontend compiles for Vulkan 1.2 regardless of the device in use, so a 1.1 device is
             // handed SPIR-V modules it cannot consume. See LavaFlowSpirv for why the header is the only
             // place this can be corrected; the buffer is returned unchanged when the device accepts it.
-            ByteBuffer code = LavaFlowSpirv.downlevel(stack, spirv, device.context().maxSpirvVersion());
+            ByteBuffer code = downleveled.code();
             VkShaderModuleCreateInfo create = VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(code);
             LongBuffer out = stack.mallocLong(1);
             check(vkCreateShaderModule(device.context().device(), create, null, out), "vkCreateShaderModule");
