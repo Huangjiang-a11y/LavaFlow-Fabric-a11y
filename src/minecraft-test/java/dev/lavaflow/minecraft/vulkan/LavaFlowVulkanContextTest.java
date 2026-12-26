@@ -139,6 +139,83 @@ class LavaFlowVulkanContextTest {
         }
     }
 
+    @Test
+    void startsOnForcedVulkan10WithMinimalExtensions() throws IOException {
+        assumeTrue(displayAvailable(), "需要显示服务器才能创建窗口（本地可用 xvfb-run）");
+
+        long window = NULL;
+        Map<String, String> saved = setSwitches(Map.of(
+                "lavaflow.forceVulkanVersion", "1.0",
+                "lavaflow.minimalExtensions", "true",
+                "java.awt.headless", "false"));
+        try {
+            LavaFlowTestSupport.ensureGlfw();
+            exposeVulkanLoaderToLwjgl();
+            glfwDefaultWindowHints();
+            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+            window = glfwCreateWindow(320, 240, "LavaFlow vk1.0 minimal context test", NULL, NULL);
+            assertNotEquals(NULL, window, "无法创建 GLFW 窗口");
+
+            try (LavaFlowVulkanContext context = new LavaFlowVulkanContext(window)) {
+                assertEquals(VK_MAKE_VERSION(1, 0, 0), context.instanceApiVersion(),
+                        "forceVulkanVersion=1.0 应把实例钉在 1.0");
+                assertEquals(VK_MAKE_VERSION(1, 0, 0), context.featureLevel(),
+                        "1.0 实例的有效版本级也必须是 1.0");
+                assertFalse(context.pushDescriptors(), "minimalExtensions 不应启用 push descriptor 扩展");
+                assertFalse(context.dynamicRendering(), "minimalExtensions 不应启用 dynamic rendering 扩展");
+                assertFalse(context.dynamicRenderingCore(), "1.0 实例不可能有核心动态渲染");
+                assertFalse(context.synchronization2(), "minimalExtensions 不应启用 synchronization2 扩展");
+                assertFalse(context.vertexAttributeDivisor(), "minimalExtensions 不应启用顶点属性除数扩展");
+                assertTrue(context.maxMemoryAllocationSize() > 0,
+                        "minimalExtensions 下内存上限仍应回退到堆大小");
+            }
+        } finally {
+            if (window != NULL) {
+                glfwDestroyWindow(window);
+            }
+            restore(saved);
+        }
+    }
+
+    @Test
+    void startsWithMinimalExtensionsAtForcedVulkan12() throws IOException {
+        assumeTrue(displayAvailable(), "需要显示服务器才能创建窗口（本地可用 xvfb-run）");
+
+        long window = NULL;
+        Map<String, String> saved = setSwitches(Map.of(
+                "lavaflow.forceVulkanVersion", "1.2",
+                "lavaflow.minimalExtensions", "true",
+                "java.awt.headless", "false"));
+        try {
+            LavaFlowTestSupport.ensureGlfw();
+            exposeVulkanLoaderToLwjgl();
+            glfwDefaultWindowHints();
+            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+            window = glfwCreateWindow(320, 240, "LavaFlow vk1.2 minimal context test", NULL, NULL);
+            assertNotEquals(NULL, window, "无法创建 GLFW 窗口");
+
+            try (LavaFlowVulkanContext context = new LavaFlowVulkanContext(window)) {
+                assertEquals(VK_MAKE_VERSION(1, 2, 0), context.instanceApiVersion(),
+                        "forceVulkanVersion=1.2 应把实例钉在 1.2");
+                assertFalse(context.core13(), "强制 1.2 实例不能使用核心 1.3 入口");
+                assertFalse(context.pushDescriptors(), "minimalExtensions 不应启用 push descriptor 扩展");
+                assertFalse(context.dynamicRendering(),
+                        "1.2 上的 dynamic rendering 只有扩展路径，minimalExtensions 应关闭它");
+                assertFalse(context.synchronization2(),
+                        "1.2 上的 synchronization2 只有扩展路径，minimalExtensions 应关闭它");
+                assertFalse(context.vertexAttributeDivisor(), "minimalExtensions 不应启用顶点属性除数扩展");
+                assertTrue(context.maxMemoryAllocationSize() > 0);
+            }
+        } finally {
+            if (window != NULL) {
+                glfwDestroyWindow(window);
+            }
+            restore(saved);
+        }
+    }
+
     /**
      * 桌面发行版把 Vulkan loader（libvulkan.so.1）放在多架构目录（如 /usr/lib/x86_64-linux-gnu），
      * 那个目录不在 JVM 默认的 java.library.path 里；而 LWJGL 解压原生库时会把
@@ -181,17 +258,17 @@ class LavaFlowVulkanContextTest {
 
     private static Map<String, String> setSwitches(Map<String, String> values) {
         Map<String, String> previous = new HashMap<>();
-        values.forEach((key, value) -> {
-            String old = System.getProperty(key);
-            if (old != null) {
-                previous.put(key, old);
-            }
-            System.setProperty(key, value);
-        });
+        values.forEach((key, value) -> previous.put(key, System.setProperty(key, value)));
         return previous;
     }
 
     private static void restore(Map<String, String> previous) {
-        previous.forEach(System::setProperty);
+        previous.forEach((key, value) -> {
+            if (value == null) {
+                System.clearProperty(key);
+            } else {
+                System.setProperty(key, value);
+            }
+        });
     }
 }

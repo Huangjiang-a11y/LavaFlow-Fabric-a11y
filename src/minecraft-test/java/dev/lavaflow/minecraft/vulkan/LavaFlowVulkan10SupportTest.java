@@ -57,6 +57,20 @@ class LavaFlowVulkan10SupportTest {
     }
 
     @Test
+    void minimalExtensionsKeepsOnlyCoreCapabilities() {
+        assertTrue(LavaFlowVulkanContext.keepWithMinimalExtensions(false, false, true),
+                "默认模式下扩展路径应按设备支持情况保留");
+        assertFalse(LavaFlowVulkanContext.keepWithMinimalExtensions(true, false, true),
+                "minimalExtensions 下扩展能力必须关闭");
+        assertTrue(LavaFlowVulkanContext.keepWithMinimalExtensions(true, true, true),
+                "minimalExtensions 下当前版本的核心能力应保留");
+        assertFalse(LavaFlowVulkanContext.keepWithMinimalExtensions(true, true, false),
+                "minimalExtensions 不能凭版本启用设备不支持的能力");
+        assertFalse(LavaFlowVulkanContext.keepWithMinimalExtensions(false, true, false),
+                "设备不支持的能力在默认模式下也不得启用");
+    }
+
+    @Test
     void maintenance3NeedsProperties2AndVersionOrExtension() {
         Set<String> ext = Set.of("VK_KHR_maintenance3");
         assertFalse(LavaFlowVulkanContext.maintenance3QueryAvailable(API_1_0, false, API_1_0, ext),
